@@ -131,7 +131,6 @@ class SettingsDialog(QDialog):
         self._do_config_folder_location_area(tab_layout)
         self._do_steam_mods_folder_location_area(tab_layout)
         self._do_local_mods_folder_location_area(tab_layout)
-        self._do_instance_folder_location_area(tab_layout)
 
         # Set the tab order:
         # "Game location" → "Config location" → "Steam mods location" → "Local mods location"
@@ -279,33 +278,6 @@ class SettingsDialog(QDialog):
         )
         group_layout.addWidget(self.local_mods_folder_location)
 
-    def _do_instance_folder_location_area(self, tab_layout: QVBoxLayout) -> None:
-        """Create UI for custom instance folder location selection."""
-        _, group_layout = self._add_group_box(tab_layout)
-
-        header_layout = QHBoxLayout()
-        group_layout.addLayout(header_layout)
-
-        section_label = self._make_section_label(
-            self.tr("Instance folder location (optional)")
-        )
-        header_layout.addWidget(section_label)
-
-        self.instance_folder_location_choose_button = QToolButton()
-        self.instance_folder_location_choose_button.setText(self.tr("Choose…"))
-        header_layout.addWidget(self.instance_folder_location_choose_button)
-
-        self.instance_folder_location_clear_button = QToolButton()
-        self.instance_folder_location_clear_button.setText(self.tr("Use Default"))
-        header_layout.addWidget(self.instance_folder_location_clear_button)
-
-        self.instance_folder_location = self._style_line_edit(QLineEdit())
-        self.instance_folder_location.setReadOnly(True)
-        self.instance_folder_location.setPlaceholderText(
-            self.tr("Leave empty to use default location")
-        )
-        group_layout.addWidget(self.instance_folder_location)
-
     def _do_game_launch_tab(self) -> None:
         tab = QWidget()
         self.tab_widget.addTab(tab, self.tr("Game Launch"))
@@ -391,11 +363,34 @@ class SettingsDialog(QDialog):
         tab_layout = QVBoxLayout()
         tab.setLayout(tab_layout)
 
-        self._do_community_rules_db_group(tab_layout)
-        self._do_steam_workshop_db_group(tab_layout)
-        self._do_no_version_warning_db_group(tab_layout)
-        self._do_use_this_instead_db_group(tab_layout)
-        self._do_rimworld_versions_db_group(tab_layout)
+        for prefix, section_lbl, none_lbl in (
+            (
+                "community_rules_db",
+                self.tr("Community Rules database"),
+                self.tr("community rules database"),
+            ),
+            (
+                "steam_workshop_db",
+                self.tr("Steam Workshop database"),
+                self.tr("Steam Workshop database"),
+            ),
+            (
+                "no_version_warning_db",
+                self.tr('"No Version Warning" Database'),
+                self.tr('"No Version Warning" Database'),
+            ),
+            (
+                "use_this_instead_db",
+                self.tr('"Use This Instead" Database'),
+                self.tr('"Use This Instead" Database'),
+            ),
+            (
+                "rimworld_versions_db",
+                self.tr("RimWorld Versions Database"),
+                self.tr("RimWorld Versions Database"),
+            ),
+        ):
+            self.__create_db_group(prefix, section_lbl, none_lbl, tab_layout)
 
     def _do_backup_settings_group(self, tab_layout: QBoxLayout) -> None:
         backup_group_label = self._make_section_label(
@@ -497,21 +492,8 @@ class SettingsDialog(QDialog):
         tab_layout.addLayout(retention_layout)
 
     def __create_db_group(
-        self, section_lbl: str, none_lbl: str, tab_layout: QBoxLayout
-    ) -> tuple[
-        QVBoxLayout,
-        QRadioButton,
-        QRadioButton,
-        QLineEdit,
-        QToolButton,
-        QToolButton,
-        QRadioButton,
-        QLineEdit,
-        QToolButton,
-        QRadioButton,
-        QLineEdit,
-        QToolButton,
-    ]:
+        self, prefix: str, section_lbl: str, none_lbl: str, tab_layout: QBoxLayout
+    ) -> None:
         group = QGroupBox()
         tab_layout.addWidget(group, stretch=1)
 
@@ -559,11 +541,6 @@ class SettingsDialog(QDialog):
         github_url.setClearButtonEnabled(True)
         github_url.setEnabled(False)
         row_layout.addWidget(github_url)
-
-        github_upload_button = QToolButton()
-        github_upload_button.setText(self.tr("Upload…"))
-        github_upload_button.setEnabled(False)
-        row_layout.addWidget(github_upload_button)
 
         github_download_button = QToolButton()
         github_download_button.setText(self.tr("Download…"))
@@ -619,119 +596,19 @@ class SettingsDialog(QDialog):
 
         section_layout.addStretch(1)
 
-        item_layout = QHBoxLayout()
-        section_layout.addLayout(item_layout, stretch=1)
-
-        info_label = QLabel("")
-        info_label.setWordWrap(True)
-        item_layout.addWidget(info_label)
-
-        return (
-            group_layout,
-            none_radio,
-            github_radio,
-            github_url,
-            github_upload_button,
-            github_download_button,
-            url_radio,
-            url_input,
-            url_download_button,
-            local_file_radio,
-            local_file,
-            local_file_choose_button,
-        )
-
-    def _do_community_rules_db_group(self, tab_layout: QBoxLayout) -> None:
-        section_lbl = self.tr("Community Rules database")
-        none_lbl = self.tr("community rules database")
-
-        (
-            _,
-            self.community_rules_db_none_radio,
-            self.community_rules_db_github_radio,
-            self.community_rules_db_github_url,
-            self.community_rules_db_github_upload_button,
-            self.community_rules_db_github_download_button,
-            self.community_rules_db_url_radio,
-            self.community_rules_db_url_input,
-            self.community_rules_db_url_download_button,
-            self.community_rules_db_local_file_radio,
-            self.community_rules_db_local_file,
-            self.community_rules_db_local_file_choose_button,
-        ) = self.__create_db_group(section_lbl, none_lbl, tab_layout)
-
-    def _do_steam_workshop_db_group(self, tab_layout: QBoxLayout) -> None:
-        section_lbl = self.tr("Steam Workshop database")
-        none_lbl = self.tr("Steam Workshop database")
-
-        (
-            _,
-            self.steam_workshop_db_none_radio,
-            self.steam_workshop_db_github_radio,
-            self.steam_workshop_db_github_url,
-            self.steam_workshop_db_github_upload_button,
-            self.steam_workshop_db_github_download_button,
-            self.steam_workshop_db_url_radio,
-            self.steam_workshop_db_url_input,
-            self.steam_workshop_db_url_download_button,
-            self.steam_workshop_db_local_file_radio,
-            self.steam_workshop_db_local_file,
-            self.steam_workshop_db_local_file_choose_button,
-        ) = self.__create_db_group(section_lbl, none_lbl, tab_layout)
-
-    def _do_no_version_warning_db_group(self, tab_layout: QBoxLayout) -> None:
-        section_lbl = self.tr('"No Version Warning" Database')
-        none_lbl = self.tr('"No Version Warning" Database')
-        (
-            _,
-            self.no_version_warning_db_none_radio,
-            self.no_version_warning_db_github_radio,
-            self.no_version_warning_db_github_url,
-            self.no_version_warning_db_github_upload_button,
-            self.no_version_warning_db_github_download_button,
-            self.no_version_warning_db_url_radio,
-            self.no_version_warning_db_url_input,
-            self.no_version_warning_db_url_download_button,
-            self.no_version_warning_db_local_file_radio,
-            self.no_version_warning_db_local_file,
-            self.no_version_warning_db_local_file_choose_button,
-        ) = self.__create_db_group(section_lbl, none_lbl, tab_layout)
-
-    def _do_use_this_instead_db_group(self, tab_layout: QBoxLayout) -> None:
-        section_lbl = self.tr('"Use This Instead" Database')
-        none_lbl = self.tr('"Use This Instead" Database')
-        (
-            _,
-            self.use_this_instead_db_none_radio,
-            self.use_this_instead_db_github_radio,
-            self.use_this_instead_db_github_url,
-            self.use_this_instead_db_github_upload_button,
-            self.use_this_instead_db_github_download_button,
-            self.use_this_instead_db_url_radio,
-            self.use_this_instead_db_url_input,
-            self.use_this_instead_db_url_download_button,
-            self.use_this_instead_db_local_file_radio,
-            self.use_this_instead_db_local_file,
-            self.use_this_instead_db_local_file_choose_button,
-        ) = self.__create_db_group(section_lbl, none_lbl, tab_layout)
-
-    def _do_rimworld_versions_db_group(self, tab_layout: QBoxLayout) -> None:
-        section_lbl = self.tr("RimWorld Versions Database")
-        none_lbl = self.tr("RimWorld Versions Database")
-        (
-            _,
-            self.rimworld_versions_db_none_radio,
-            self.rimworld_versions_db_github_radio,
-            self.rimworld_versions_db_github_url,
-            self.rimworld_versions_db_github_upload_button,
-            self.rimworld_versions_db_github_download_button,
-            self.rimworld_versions_db_url_radio,
-            self.rimworld_versions_db_url_input,
-            self.rimworld_versions_db_url_download_button,
-            self.rimworld_versions_db_local_file_radio,
-            self.rimworld_versions_db_local_file,
-            self.rimworld_versions_db_local_file_choose_button,
-        ) = self.__create_db_group(section_lbl, none_lbl, tab_layout)
+        for name, widget in (
+            ("none_radio", none_radio),
+            ("github_radio", github_radio),
+            ("github_url", github_url),
+            ("github_download_button", github_download_button),
+            ("url_radio", url_radio),
+            ("url_input", url_input),
+            ("url_download_button", url_download_button),
+            ("local_file_radio", local_file_radio),
+            ("local_file", local_file),
+            ("local_file_choose_button", local_file_choose_button),
+        ):
+            setattr(self, f"{prefix}_{name}", widget)
 
     def _do_aux_db_time_limit_group(self, tab_layout: QBoxLayout) -> None:
         self.aux_db_time_limit_label = self._make_section_label(
@@ -1684,28 +1561,6 @@ This basically preserves your mod coloring, user notes etc. for this many second
         )
         group_layout.addWidget(self.include_mod_notes_in_mod_name_filter_checkbox)
 
-        backup_layout = QHBoxLayout()
-        self.enable_backup_before_update_checkbox = QCheckBox(
-            self.tr("Create backup before RimSort update")
-        )
-        self.enable_backup_before_update_checkbox.setToolTip(
-            self.tr(
-                "Recommended to keep this enabled as it creates a backup before updating RimSort, "
-                "This helps prevent any unwanted changes or data getting deleted."
-            )
-        )
-        backup_layout.addWidget(self.enable_backup_before_update_checkbox)
-
-        max_backups_label = QLabel(self.tr("Maximum number of backups to keep:"))
-        backup_layout.addWidget(max_backups_label)
-
-        self.max_backups_spinbox = QSpinBox()
-        self.max_backups_spinbox.setRange(1, 10)
-        self.max_backups_spinbox.setValue(3)
-        backup_layout.addWidget(self.max_backups_spinbox)
-
-        group_layout.addLayout(backup_layout)
-
         # === Auxiliary Metadata DB group ===
         self._do_aux_db_time_limit_group(tab_layout)
 
@@ -1739,24 +1594,14 @@ This basically preserves your mod coloring, user notes etc. for this many second
         github_identity_layout = QGridLayout()
         github_identity_group.setLayout(github_identity_layout)
 
-        github_username_label = QLabel(self.tr("GitHub username:"))
-        github_identity_layout.addWidget(
-            github_username_label, 0, 0, alignment=Qt.AlignmentFlag.AlignRight
-        )
-
-        self.github_username = self._style_line_edit(QLineEdit())
-        github_identity_layout.addWidget(self.github_username, 0, 1)
-
         github_token_label = QLabel(self.tr("GitHub personal access token:"))
         github_identity_layout.addWidget(
-            github_token_label, 1, 0, alignment=Qt.AlignmentFlag.AlignRight
+            github_token_label, 0, 0, alignment=Qt.AlignmentFlag.AlignRight
         )
 
         self.github_token = self._style_line_edit(QLineEdit())
         self.github_token.setEchoMode(QLineEdit.EchoMode.Password)
-        github_identity_layout.addWidget(self.github_token, 1, 1)
-
-        self.setTabOrder(self.github_username, self.github_token)
+        github_identity_layout.addWidget(self.github_token, 0, 1)
 
         tab_layout.addStretch()
 

@@ -49,12 +49,6 @@ class AdvancedClickableQLabel(QLabel):
         self.is_clicked = not self.is_clicked
         self.update_style()
 
-    def get_clicked(self) -> bool:
-        """
-        Returns the current state of the label.
-        """
-        return self.is_clicked
-
     def update_style(self) -> None:
         """
         Updates the label's style based on the 'is_clicked' attribute.

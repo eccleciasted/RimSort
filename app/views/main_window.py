@@ -7,7 +7,7 @@ if TYPE_CHECKING:
     from app.views.settings_dialog import SettingsDialog
 
 from loguru import logger
-from PySide6.QtCore import QCoreApplication, QTimer, Slot
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QCloseEvent, QShowEvent
 from PySide6.QtWidgets import (
     QApplication,
@@ -21,27 +21,26 @@ from PySide6.QtWidgets import (
 )
 
 from app.controllers.file_search_controller import FileSearchController
-from app.controllers.instance_controller import InstanceController
 from app.controllers.main_content_controller import MainContentController
 from app.controllers.menu_bar_controller import MenuBarController
 from app.controllers.metadata_controller import MetadataController
 from app.controllers.mods_panel_controller import ModsPanelController
 from app.controllers.todds_controller import ToddsController
 from app.controllers.troubleshooting_controller import TroubleshootingController
-from app.models.instance import Instance
 from app.models.settings import Settings
+from app.services import instance_service
 from app.utils import globals
 from app.utils.acf_utils import refresh_acf_metadata
 from app.utils.app_info import AppInfo
 from app.utils.event_bus import EventBus
 from app.utils.gui_info import GUIInfo
 from app.utils.steam.steamcmd.wrapper import SteamcmdInterface
-from app.utils.update_utils import UpdateManager
 from app.utils.watchdog import WatchdogHandler
 from app.utils.window_launch_state import apply_window_launch_state
 from app.views.acf_log_reader import AcfLogReader
-from app.views.dialogue import BinaryChoiceDialog
+from app.views.dialogue import BinaryChoiceDialog, show_warning
 from app.views.file_search_dialog import FileSearchDialog
+from app.views.instances_tab import InstancesTab
 from app.views.main_content_panel import MainContent
 from app.views.menu_bar import MenuBar
 from app.views.player_log_tab import PlayerLogTab
@@ -57,8 +56,6 @@ class MainWindow(QMainWindow):
     def __init__(
         self,
         settings: Settings,
-        get_active_instance: Callable[[], Instance],
-        set_instance: Callable[[Instance], None],
         show_settings_dialog: Callable[..., None],
         metadata_controller: MetadataController,
         settings_dialog: SettingsDialog | None = None,
@@ -72,8 +69,6 @@ class MainWindow(QMainWindow):
         super().__init__()
 
         self.settings = settings
-        self._get_active_instance = get_active_instance
-        self._set_instance = set_instance
         self._show_settings_dialog = show_settings_dialog
         self.metadata_controller = metadata_controller
 
@@ -111,7 +106,6 @@ class MainWindow(QMainWindow):
         self.main_content_panel.stop_watchdog_signal.connect(self.shutdown_watchdog)
 
         self.bottom_panel = Status()
-        self._initialize_application_update_notification()
 
         # Create and add the Main Content panel tab
         self.main_content_tab = QWidget()
@@ -157,6 +151,13 @@ class MainWindow(QMainWindow):
             button_layout.addWidget(button)
 
         self.tab_widget.addTab(self.main_content_tab, self.tr("Main Content"))
+
+        self.instances_tab = InstancesTab(self.settings)
+        self.instances_tab.switch_requested.connect(self._switch_to_instance)
+        self.instances_tab.instances_changed.connect(
+            lambda: self.__set_window_title(self.settings.current_instance)
+        )
+        self.tab_widget.addTab(self.instances_tab, self.tr("Instances"))
 
         # Create and add the ACF Data tab
         self.acf_log_reader_tab = QWidget()
@@ -244,34 +245,9 @@ class MainWindow(QMainWindow):
         )
         self.main_content_panel.todds_controller = self.todds_controller
 
-        # Connect Instances Menu Bar signals
-        EventBus().do_activate_current_instance.connect(self._switch_to_instance)
-
         # launch the main window
         self._launch_main_window()
         logger.debug("Finished MainWindow initialization")
-
-    def _initialize_application_update_notification(self) -> None:
-        self._startup_update_manager = UpdateManager(
-            self.settings,
-            self.main_content_panel,
-            self.main_content_panel.mod_info_panel,
-        )
-        self._startup_update_manager.update_available.connect(
-            self._on_application_update_available
-        )
-        self.bottom_panel.update_available_button.clicked.connect(
-            EventBus().do_check_for_application_update.emit
-        )
-
-    @Slot(str)
-    def _on_application_update_available(self, tag: str) -> None:
-        self.bottom_panel.update_available_button.setToolTip(
-            QCoreApplication.translate(
-                "MainWindow", "RimSort {version} is available. Click to update."
-            ).format(version=tag)
-        )
-        self.bottom_panel.update_available_button.setVisible(bool(tag))
 
     def _launch_main_window(self) -> None:
         """Apply main window launch state from settings"""
@@ -327,13 +303,6 @@ class MainWindow(QMainWindow):
     def initialize_content(self, is_initial: bool = True) -> None:
         # Set all items as outdated in aux DB
         EventBus().do_set_all_entries_in_aux_db_as_outdated.emit()
-        # POPULATE INSTANCES SUBMENU
-        self.menu_bar_controller._on_instances_submenu_population(
-            instance_names=list(self.settings.instances.keys())
-        )
-        self.menu_bar_controller._on_set_current_instance(
-            self.settings.current_instance
-        )
         # REFRESH CONFIGURED METADATA
         self.main_content_panel._do_refresh(is_initial=is_initial)
         # If the window was closed during scanning, skip remaining initialization
@@ -345,11 +314,9 @@ class MainWindow(QMainWindow):
         ) or not self.steamcmd_wrapper.check_for_steamcmd(
             prefix=self.steamcmd_wrapper.steamcmd_prefix
         ):
-            if not self._get_active_instance().steamcmd_ignore:
+            if not self.settings.game.steamcmd_ignore:
                 self.steamcmd_wrapper.on_steamcmd_not_found(
-                    ask_ignore=True,
-                    settings=self.settings,
-                    active_instance=self._get_active_instance(),
+                    ask_ignore=True, settings=self.settings
                 )
         else:
             self.steamcmd_wrapper.setup = True
@@ -367,18 +334,15 @@ class MainWindow(QMainWindow):
         self.__check_steam_integration()
 
         # Force initial setup to False and save settings
-        if self._get_active_instance().initial_setup:
-            self._get_active_instance().initial_setup = False
+        if self.settings.game.initial_setup:
+            self.settings.game.initial_setup = False
             self.settings.save()
-        # IF CHECK FOR UPDATE ON STARTUP...
-        if is_initial and self.settings.check_for_update_startup:
-            self._startup_update_manager._check_for_update_silently()
         # Delete outdated entries in aux DB
         EventBus().do_delete_outdated_entries_in_aux_db.emit()
 
     def __check_steam_integration(self) -> None:
         """Ask the user if they would like to enable Steam Client Integration for the active instance if it is the first time they are setting up RimSort."""
-        instance = self._get_active_instance()
+        instance = self.settings.game
 
         if instance.initial_setup and not instance.steam_client_integration:
             diag = BinaryChoiceDialog(
@@ -393,23 +357,23 @@ class MainWindow(QMainWindow):
             )
             if diag.exec_is_positive():
                 instance.steam_client_integration = True
-                self._set_instance(instance)
+                self.settings.save()
 
     def _switch_to_instance(self, instance: str) -> None:
-        """Switch to a different instance."""
-        self.main_content_panel.clear_restore_snapshot()
         self.shutdown_watchdog()
-        # Set current instance
-        self.settings.current_instance = instance
-        instance_path = str(InstanceController.get_instance_folder_path(instance))
-        self.settings.current_instance_path = instance_path
-        # Update window title with current instance
+        self.main_content_panel.clear_restore_snapshot()
+        try:
+            instance_service.switch_instance(self.settings, instance)
+        except Exception as e:
+            show_warning(
+                title=self.tr("Couldn't switch instance"), text=str(e), parent=self
+            )
+            if self.settings.watchdog_toggle:
+                self.initialize_watchdog()
+            return
+        self.instances_tab.refresh()
         self.__set_window_title(instance)
-        # Save settings
-        self.settings.save()
-        # Clear mod lists
         self.main_content_panel._insert_data_into_lists([], [])
-        # Initialize content
         self.initialize_content(is_initial=False)
 
     def __set_window_title(self, instance: str) -> None:
@@ -418,7 +382,7 @@ class MainWindow(QMainWindow):
 
         :param instance: Name of the instance currently being used.
         """
-        title = f"RimSort {AppInfo().app_version} | {instance} Instance"
+        title = f"RimSort {AppInfo().app_version} | {instance}"
         if AppInfo().is_dev_mode:
             title += " [DEV]"
         self.setWindowTitle(title)
@@ -426,7 +390,7 @@ class MainWindow(QMainWindow):
     def initialize_watchdog(self) -> None:
         logger.info("Initializing watchdog FS Observer")
         self.watchdog_event_handler = WatchdogHandler(
-            instance=self._get_active_instance(),
+            instance=self.settings.game,
         )
         self.watchdog_event_handler.acf_changed.connect(
             partial(refresh_acf_metadata, self.main_content_panel.metadata_controller)

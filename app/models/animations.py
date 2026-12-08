@@ -89,7 +89,7 @@ class LoadingAnimation(QWidget):
         self.gif_path = gif_path
         self._thread = WorkThread(parent=self, target=target)
         self._thread.data_ready.connect(self.handle_data)
-        self._thread.finished.connect(self.prepare_stop_animation)
+        self._thread.finished.connect(self._on_thread_finished)
         self._thread.start()
 
         # Window properties
@@ -111,25 +111,16 @@ class LoadingAnimation(QWidget):
 
     def _update_frame(self, frame_number: int) -> None:
         self.label.setPixmap(self.movie.currentPixmap())
-        self.check_animation_stop(frame_number)
-
-    def check_animation_stop(self, frame_number: int) -> None:
-        """Checks if the animation should stop."""
-        if self.animation_finished and frame_number == self.movie.frameCount() - 1:
-            logger.debug("Animation is finished")
-            self.stop_animation()
 
     def handle_data(self, data: Any) -> None:
         """Handle data received from thread."""
         logger.debug(f"Received {type(data)} from thread")
         self.data = data
 
-    def prepare_stop_animation(self) -> None:
-        """Prepare to stop the animation."""
-        # Set flag and copy thread exception when thread finished
-        logger.debug("Flagging animation to complete")
+    def _on_thread_finished(self) -> None:
         self.exception = self._thread.exception
         self.animation_finished = True
+        self.stop_animation()
 
     def stop_animation(self) -> None:
         """Stop the animation."""

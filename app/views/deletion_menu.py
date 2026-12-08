@@ -210,10 +210,6 @@ class ModDeletionMenu(QMenu):
         )
         return answer == QMessageBox.StandardButton.Yes
 
-    def _get_selected_mod_count(self) -> int:
-        """Get the count of currently selected mods."""
-        return len(self.get_selected_mod_metadata())
-
     def _show_no_mods_selected_message(self) -> None:
         """Show message when no mods are selected."""
         show_information(
@@ -276,9 +272,7 @@ class ModDeletionMenu(QMenu):
             steamcmd_purge_mods(
                 metadata_controller=self.metadata_controller,
                 publishedfileids=result.steamcmd_purge_ids,
-                auto_clear_enabled=self.settings.instances[
-                    self.settings.current_instance
-                ].steamcmd_auto_clear_depot_cache,
+                auto_clear_enabled=self.settings.game.steamcmd_auto_clear_depot_cache,
             )
 
         # Show success message
@@ -819,14 +813,6 @@ class ModDeletionMenu(QMenu):
             aux_metadata_controller.delete(session, mod_path)
 
     # Backward compatibility aliases
-    def delete_both(self) -> None:
-        """Alias for delete_mod_completely for backward compatibility."""
-        self.delete_mod_completely()
-
-    def delete_dds(self) -> None:
-        """Alias for delete_dds_files_only for backward compatibility."""
-        self.delete_dds_files_only()
-
     def _dummy_translations(self) -> None:
         """
         Dummy method to ensure translation strings are included for i18n tools.

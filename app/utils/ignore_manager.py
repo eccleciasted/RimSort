@@ -97,23 +97,6 @@ class IgnoreManager:
             return False
 
     @staticmethod
-    def add_ignored_mod(mod_packageid: str) -> bool:
-        """
-        Add a mod package ID to the ignore list.
-
-        Args:
-            mod_packageid: Package ID of the mod to ignore
-
-        Returns:
-            True if successful, False otherwise
-        """
-        ignored_mods = IgnoreManager.load_ignored_mods()
-        if mod_packageid not in ignored_mods:
-            ignored_mods.add(mod_packageid)
-            return IgnoreManager.save_ignored_mods(ignored_mods)
-        return True
-
-    @staticmethod
     def add_ignored_mods(mod_packageids: list[str] | set[str]) -> bool:
         """
         Add multiple mod package IDs to the ignore list.
@@ -135,76 +118,3 @@ class IgnoreManager:
         if len(ignored_mods) > initial_count:
             return IgnoreManager.save_ignored_mods(ignored_mods)
         return True
-
-    @staticmethod
-    def remove_ignored_mod(mod_packageid: str) -> bool:
-        """
-        Remove a mod package ID from the ignore list.
-
-        Args:
-            mod_packageid: Package ID of the mod to remove from ignore list
-
-        Returns:
-            True if successful, False otherwise
-        """
-        ignored_mods = IgnoreManager.load_ignored_mods()
-        if mod_packageid in ignored_mods:
-            ignored_mods.discard(mod_packageid)
-            return IgnoreManager.save_ignored_mods(ignored_mods)
-        return True
-
-    @staticmethod
-    def remove_ignored_mods(mod_packageids: list[str] | set[str]) -> bool:
-        """
-        Remove multiple mod package IDs from the ignore list.
-
-        Args:
-            mod_packageids: List or set of package IDs to remove
-
-        Returns:
-            True if successful, False otherwise
-        """
-        if not mod_packageids:
-            return True
-
-        ignored_mods = IgnoreManager.load_ignored_mods()
-        initial_count = len(ignored_mods)
-        ignored_mods.difference_update(mod_packageids)
-
-        # Only save if we actually removed something
-        if len(ignored_mods) < initial_count:
-            return IgnoreManager.save_ignored_mods(ignored_mods)
-        return True
-
-    @staticmethod
-    def clear_ignored_mods() -> bool:
-        """
-        Clear all ignored mods.
-
-        Returns:
-            True if successful, False otherwise
-        """
-        return IgnoreManager.save_ignored_mods(set())
-
-    @staticmethod
-    def is_mod_ignored(mod_packageid: str) -> bool:
-        """
-        Check if a mod package ID is in the ignore list.
-
-        Args:
-            mod_packageid: Package ID to check
-
-        Returns:
-            True if mod is ignored, False otherwise
-        """
-        return mod_packageid in IgnoreManager.load_ignored_mods()
-
-    @staticmethod
-    def get_ignored_mods_count() -> int:
-        """
-        Get the count of ignored mods.
-
-        Returns:
-            Number of ignored mods
-        """
-        return len(IgnoreManager.load_ignored_mods())

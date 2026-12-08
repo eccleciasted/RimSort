@@ -17,16 +17,6 @@ from app.utils.generic import scanpath
 _FOLDER_SIZE_CACHE: dict[str, tuple[int, int]] = {}
 
 
-def path_no_key(path: str) -> str:
-    """
-    Returns the path of the mod (identity function for no-key sorting).
-
-    :param path: The path of the mod.
-    :return: The path of the mod.
-    """
-    return path
-
-
 def path_to_mod_name(
     path: str, cached_metadata: dict[str, ListedMod | None] | None = None
 ) -> str:

@@ -1345,25 +1345,6 @@ class RuleEditor(QWidget):
                 ):
                     metadata[self.edit_packageid].pop("loadBottom")
 
-    def _show_comment_input(self) -> str:
-        """Creates comment input dialogue for the user to enter a comment for their rule addition.
-
-        Returns:
-            str: The comment entered by the user if dialogue is accepted, otherwise an empty string.
-        """
-        args, ok = QInputDialog().getText(
-            self,
-            self.tr("Enter comment"),
-            self.tr(
-                "Enter a comment to annotate why this rule exists."
-                " This is useful for your own records, as well as others."
-            ),
-            text="",
-        )
-        if ok:
-            return args
-        return ""
-
     def modItemContextMenuEvent(self, point: QPoint) -> None:
         context_menu = QMenu(self)  # Mod item context menu event
         context_item = self.mods_list.itemAt(point)

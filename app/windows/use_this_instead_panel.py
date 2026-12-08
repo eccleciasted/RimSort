@@ -1,7 +1,6 @@
 from collections import defaultdict
 from collections.abc import Generator
 from dataclasses import dataclass
-from enum import Enum
 from typing import Any
 
 from loguru import logger
@@ -22,13 +21,6 @@ from app.windows.base_mods_panel import (
     ColumnIndex,
     UIElements,
 )
-
-
-class InstallationStatus(Enum):
-    """Enumeration for installation status."""
-
-    INSTALLED = "Installed"
-    NOT_INSTALLED = "Not Installed"
 
 
 @dataclass
@@ -198,24 +190,6 @@ class UseThisInsteadPanel(BaseModsPanel):
             # Add replacement row to tracking
             self._replacement_rows.add(current_row)
             current_row += 1
-
-    def _prepare_formatted_groups(
-        self, groups: dict[str, list[ModGroupItem]]
-    ) -> dict[str, list[tuple[str | None, dict[str, Any]]]]:
-        """
-        Prepare formatted groups for population.
-
-        Args:
-            groups: Dictionary of groups by package ID.
-
-        Returns:
-            Formatted groups dictionary.
-        """
-        formatted_groups: dict[str, list[tuple[str | None, dict[str, Any]]]] = {}
-        for package_id, originals in groups.items():
-            mod_list = self._prepare_mod_list_for_group(originals)
-            formatted_groups[package_id] = mod_list
-        return formatted_groups
 
     def _prepare_mod_list_for_group(
         self, originals: list[ModGroupItem]
@@ -640,15 +614,6 @@ class UseThisInsteadPanel(BaseModsPanel):
         # Add the row to the table using base class method
         self._add_mod_row(mod_info)
         self._replacement_rows.add(current_row)
-
-    def _clear_all_checkboxes(self) -> None:
-        """Clear all checkboxes in the table."""
-        for row in range(self.editor_model.rowCount()):
-            widget = self.editor_table_view.indexWidget(
-                self.editor_model.item(row, 0).index()
-            )
-            if isinstance(widget, QCheckBox):
-                widget.setChecked(False)
 
     def _select_rows_by_indices(self, row_indices: set[int]) -> None:
         """

@@ -122,9 +122,7 @@ class BaseModsPanel(QWidget):
         Returns:
             True if Steam client integration is enabled, False otherwise.
         """
-        return self.settings.instances[
-            self.settings.current_instance
-        ].steam_client_integration
+        return self.settings.game.steam_client_integration
 
     def _setup_ui_elements(
         self,
@@ -664,9 +662,7 @@ class BaseModsPanel(QWidget):
             QPushButton: Configured deletion button with dropdown menu.
         """
         # Check if Steam client integration is enabled
-        steam_client_integration_enabled = settings.instances[
-            settings.current_instance
-        ].steam_client_integration
+        steam_client_integration_enabled = settings.game.steam_client_integration
 
         button = QPushButton()
         button.setText(self.tr("Delete"))
@@ -701,19 +697,6 @@ class BaseModsPanel(QWidget):
             button = self._create_button_from_config_with_factory(config, factory)
             if button:
                 self.layouts.editor_main_actions_layout.addWidget(button)
-
-    def _create_button_from_config(self, config: ButtonConfig) -> QWidget | None:
-        """
-        Create a button from a single button configuration.
-
-        Args:
-            config: ButtonConfig object defining the button to create.
-
-        Returns:
-            The created button widget, or None if creation failed.
-        """
-        factory = self.get_button_factory()
-        return self._create_button_from_config_with_factory(config, factory)
 
     def _create_button_from_config_with_factory(
         self, config: ButtonConfig, factory: ButtonFactory
@@ -802,24 +785,6 @@ class BaseModsPanel(QWidget):
                 [(item.text, item.callback) for item in config.menu_items],
             )
         return None
-
-    def _create_custom_button(
-        self, text: str, callback: Callable[[], None]
-    ) -> QPushButton:
-        """
-        Create a custom button with text and callback.
-
-        Args:
-            text: Button text
-            callback: Function to call when button is clicked
-
-        Returns:
-            Configured custom button
-        """
-        button = QPushButton(text)
-        button.setObjectName("primaryButton")
-        button.clicked.connect(callback)
-        return button
 
     # ===== CENTRALIZED METADATA HANDLING =====
 
@@ -1059,20 +1024,6 @@ class BaseModsPanel(QWidget):
             mod_info.key = key
             return mod_info
         return ModInfo.from_metadata(key, metadata)
-
-    def _resolve_path_key(self, path: str) -> str | None:
-        """
-        Verify a mod path exists in metadata and return it as a key.
-
-        Args:
-            path: Mod path to verify
-
-        Returns:
-            The path if found in metadata, None otherwise
-        """
-        if self.metadata_controller.has_mod(path):
-            return path
-        return None
 
     def _reconfigure_table_sorting(self, sorting_enabled: bool) -> None:
         """

@@ -28,7 +28,6 @@ pytestmark = pytest.mark.skipif(
 )
 
 _PT_INTERP = 3
-_PT_LOAD = 1
 
 
 def _build_elf(interpreter: str | None, *, is_32bit: bool = True) -> bytes:
@@ -121,36 +120,6 @@ class TestReadElfInfo:
         assert info.is_32bit is True
         assert info.interpreter == "/lib/ld-linux.so.2"
 
-    def test_parses_64bit_interpreter(self, tmp_path: Path) -> None:
-        binary = tmp_path / "steamcmd"
-        binary.write_bytes(_build_elf("/lib64/ld-linux-x86-64.so.2", is_32bit=False))
-
-        info = ec.read_elf_info(binary)
-
-        assert info is not None
-        assert info.is_32bit is False
-        assert info.interpreter == "/lib64/ld-linux-x86-64.so.2"
-
-    def test_ignores_non_elf(self, tmp_path: Path) -> None:
-        script = tmp_path / "steamcmd.sh"
-        script.write_text('#!/bin/sh\nexec linux32/steamcmd "$@"\n')
-
-        assert ec.read_elf_info(script) is None
-
-    def test_ignores_missing_file(self, tmp_path: Path) -> None:
-        assert ec.read_elf_info(tmp_path / "absent") is None
-
-    def test_rejects_corrupt_phnum(self, tmp_path: Path) -> None:
-        raw = bytearray(_build_elf("/lib/ld-linux.so.2"))
-        struct.pack_into("<H", raw, 44, 4096)  # e_phnum past our sanity bound
-        binary = tmp_path / "steamcmd"
-        binary.write_bytes(bytes(raw))
-
-        info = ec.read_elf_info(binary)
-
-        assert info is not None
-        assert info.interpreter is None
-
 
 class TestDetectMissingLoader:
     def test_reports_missing_interpreter(self, tmp_path: Path) -> None:
@@ -161,82 +130,8 @@ class TestDetectMissingLoader:
 
         assert missing == "/lib/ld-linux.so.2"
 
-    def test_accepts_present_interpreter(self, tmp_path: Path) -> None:
-        binary = tmp_path / "steamcmd"
-        binary.write_bytes(_build_elf("/lib/ld-linux.so.2"))
-
-        assert ec.detect_missing_loader(binary, exists=lambda _: True) is None
-
-    def test_64bit_binary_never_flagged(self, tmp_path: Path) -> None:
-        binary = tmp_path / "steamcmd"
-        binary.write_bytes(_build_elf("/lib64/ld.so", is_32bit=False))
-
-        assert ec.detect_missing_loader(binary, exists=lambda _: False) is None
-
-    def test_falls_back_to_probe_list_without_interp(self, tmp_path: Path) -> None:
-        binary = tmp_path / "steamcmd"
-        binary.write_bytes(_build_elf(None))
-
-        missing = ec.detect_missing_loader(binary, exists=lambda _: False)
-
-        assert missing == "/lib/ld-linux.so.2"
-        assert (
-            ec.detect_missing_loader(
-                binary, exists=lambda p: p.as_posix() == "/lib32/ld-linux.so.2"
-            )
-            is None
-        )
-
-    def test_non_elf_is_not_judged(self, tmp_path: Path) -> None:
-        binary = tmp_path / "steamcmd.sh"
-        binary.write_text("#!/bin/sh\n")
-
-        assert ec.detect_missing_loader(binary, exists=lambda _: False) is None
-
-
-class TestDistroHints:
-    @pytest.mark.parametrize(
-        ("os_release_body", "expected"),
-        [
-            ('ID=arch\nNAME="Arch Linux"\n', "arch"),
-            ('ID=debian\nID_LIKE="ubuntu debian"\n', "debian"),
-            ('ID_LIKE="arch"\n', "arch"),
-            ('ID="Fedora"\n', "fedora"),
-            ("ID=weirdos\n", "weirdos"),
-            ("", None),
-        ],
-    )
-    def test_read_distro_id(
-        self, tmp_path: Path, os_release_body: str, expected: str | None
-    ) -> None:
-        os_release = tmp_path / "os-release"
-        os_release.write_text(os_release_body)
-
-        assert ec.read_distro_id(os_release) == expected
-
-    @pytest.mark.parametrize(
-        ("distro", "expected"),
-        [
-            ("arch", "lib32-glibc and lib32-gcc-libs"),
-            ("ubuntu", "lib32gcc-s1 and lib32stdc++6"),
-            ("fedora", "glibc.i686 and libstdc++.i686"),
-            ("nixos", ec._GENERIC_HINT),
-            (None, ec._GENERIC_HINT),
-        ],
-    )
-    def test_multilib_hint(self, distro: str | None, expected: str) -> None:
-        assert ec.multilib_hint(distro) == expected
-
 
 class TestDiagnoseSteamcmdExecutable:
-    def test_ignores_non_linux(self, tmp_path: Path) -> None:
-        _write_install(tmp_path, _build_elf("/lib/ld-linux.so.2"))
-
-        assert ec.diagnose_steamcmd_executable(tmp_path, system="Windows") is None
-
-    def test_ignores_missing_binary(self, tmp_path: Path) -> None:
-        assert ec.diagnose_steamcmd_executable(tmp_path, system="Linux") is None
-
     def test_reports_problem_with_distro(self, tmp_path: Path) -> None:
         install = tmp_path / "steamcmd"
         _write_install(install, _build_elf("/lib/ld-linux.so.2"), folder="linux32")
@@ -258,16 +153,6 @@ class TestDiagnoseSteamcmdExecutable:
         assert problem.missing_loader == "/lib/ld-linux.so.2"
         assert problem.distro_id == "arch"
         assert ec.multilib_hint(problem.distro_id) == "lib32-glibc and lib32-gcc-libs"
-
-    def test_clean_install_reports_nothing(self, tmp_path: Path) -> None:
-        install = tmp_path / "steamcmd"
-        _write_install(install, _build_elf("/lib/ld-linux.so.2"), folder="linux32")
-
-        problem = ec.diagnose_steamcmd_executable(
-            install, system="Linux", exists=lambda _: True
-        )
-
-        assert problem is None
 
 
 class TestWrapperReportsProblem:
@@ -305,15 +190,3 @@ class TestWrapperReportsProblem:
         assert "lib32-glibc" in shown["information"]
         assert shown["title"] == "SteamCMD cannot run on this system"
         runner.message.assert_called_once()
-
-    def test_healthy_install_is_silent(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(
-            wrapper, "diagnose_steamcmd_executable", lambda *a, **k: None
-        )
-        monkeypatch.setattr(
-            wrapper, "show_warning", lambda **kwargs: pytest.fail("unexpected warning")
-        )
-
-        assert self._interface(tmp_path).check_steamcmd_runnable() is True

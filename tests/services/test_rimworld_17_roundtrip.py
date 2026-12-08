@@ -6,7 +6,7 @@ import pytest
 
 from app.controllers.metadata_controller import MetadataController
 from app.controllers.sort_controller import Sorter
-from app.models.instance import Instance
+from app.models.game_setup import GameSetup
 from app.models.metadata.metadata_mediator import MetadataMediator
 from app.models.metadata.metadata_structure import AboutXmlMod, CompiledDependencyData
 from app.models.settings import Settings
@@ -80,7 +80,7 @@ def test_discover_sort_save_17_without_enabling_disabled_dlc(
     ).sort()
     assert success
     settings = Settings()
-    settings.instances[settings.current_instance] = Instance(
+    settings.game = GameSetup(
         game_folder=str(install.launch_location),
         config_folder=str(config_dir),
         local_folder=str(install.mods_path),

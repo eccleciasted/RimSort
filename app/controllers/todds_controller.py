@@ -45,7 +45,7 @@ class ToddsController:
         settings = self.settings
 
         if not settings.todds_active_mods_target:
-            instance = settings.instances[settings.current_instance]
+            instance = settings.game
 
             for folder in (instance.local_folder, instance.workshop_folder):
                 if folder and folder != "":

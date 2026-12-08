@@ -2,11 +2,11 @@
 
 from pathlib import Path
 
-from app.models.instance import Instance
+from app.models.game_setup import GameSetup
 from app.services.game_layout_service import resolve_game_layout
 
 
-def get_mod_paths(instance: Instance) -> list[str]:
+def get_mod_paths(instance: GameSetup) -> list[str]:
     """Return validated game Data, local and workshop search locations."""
     layout = (
         resolve_game_layout(Path(instance.game_folder))
@@ -18,7 +18,7 @@ def get_mod_paths(instance: Instance) -> list[str]:
     return paths
 
 
-def resolve_data_source(instance: Instance, path: str) -> str | None:
+def resolve_data_source(instance: GameSetup, path: str) -> str | None:
     """Identify the source of a mod from its containing directory."""
     parent = Path(path).parent
     layout = (

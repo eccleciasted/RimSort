@@ -1,18 +1,16 @@
 import os
 import sys
 
-from loguru import logger
-from PySide6.QtCore import QCoreApplication, QLibraryInfo, QObject, QTimer, QTranslator
+import psutil
+from PySide6.QtCore import QCoreApplication, QLibraryInfo, QObject, QTranslator
 from PySide6.QtWidgets import QApplication
 
 import app.utils.globals as app_globals
 from app.controllers.main_window_controller import MainWindowController
 from app.controllers.metadata_controller import MetadataController
-from app.controllers.metadata_db_controller import AuxMetadataController
 from app.controllers.settings_controller import SettingsController
 from app.controllers.theme_controller import ThemeController
 from app.models.settings import Settings
-from app.services.instance_service import InstanceService
 from app.utils.app_info import AppInfo
 from app.utils.dds_utility import DDSUtility
 from app.utils.gui_info import GUIInfo
@@ -31,6 +29,7 @@ class AppController(QObject):
         self.app = QApplication(sys.argv)
         self.app.setDesktopFileName("io.github.rimsort.RimSort")
         self.app.setWindowIcon(GUIInfo().app_icon)
+        self.app.aboutToQuit.connect(_stop_child_processes)
 
         # Initialize the application settings.
         self.initialize_settings()
@@ -46,8 +45,6 @@ class AppController(QObject):
         self.do_dds_cleanup()
         # Initialize the new MetadataController
         self.initialize_metadata_controller()
-        # Initialize the instance service (self-subscribes to EventBus)
-        self.initialize_instance_service()
         # Initialize the main window controller
         self.initialize_main_window()
 
@@ -55,7 +52,7 @@ class AppController(QObject):
         """Sets the language of the application on initial setup."""
         available_languages = self.settings_controller.language_controller.languages
         os_language = os.getenv("LANG", "").split(".")[0]
-        is_inital = self.settings_controller.active_instance.initial_setup
+        is_inital = self.settings.game.initial_setup
         if is_inital and os_language in available_languages:
             self.settings_controller.settings.language = os_language
             self.settings_controller.settings.save()
@@ -109,9 +106,7 @@ class AppController(QObject):
     def initialize_steamcmd_interface(self) -> None:
         """Initializes the SteamcmdInterface."""
         self.steamcmd_wrapper = SteamcmdInterface.instance(
-            self.settings_controller.settings.instances[
-                self.settings_controller.settings.current_instance
-            ].steamcmd_install_path,
+            self.settings_controller.settings.game.steamcmd_install_path,
             self.settings_controller.settings.steamcmd_validate_downloads,
         )
 
@@ -123,35 +118,14 @@ class AppController(QObject):
 
     def initialize_metadata_controller(self) -> None:
         """Initializes the MetadataController."""
-        aux_db_controller = AuxMetadataController.get_or_create_cached_instance(
-            self.settings_controller.settings.aux_db_path
-        )
         self.metadata_controller = MetadataController.instance(
-            settings=self.settings_controller.settings,
-            get_active_instance=lambda: self.settings_controller.active_instance,
-            metadata_db_controller=aux_db_controller,
-        )
-
-    def initialize_instance_service(self) -> None:
-        """Initializes the instance service.
-
-        The reference must be retained: InstanceService is a plain Python class
-        (not a QObject) that connects its slots to EventBus signals in
-        ``__init__``, and PySide6 does not keep bound-method receivers alive.
-        Dropping it here garbage collects the service and silently disconnects
-        every instance action (backup/restore/clone/create/delete).
-        """
-        self.instance_service = InstanceService(
-            settings=self.settings_controller.settings,
-            steamcmd_wrapper=self.steamcmd_wrapper,
+            settings=self.settings_controller.settings
         )
 
     def initialize_main_window(self) -> None:
         """Initializes the main window and its controller."""
         self.main_window = MainWindow(
             settings=self.settings,
-            get_active_instance=lambda: self.settings_controller.active_instance,
-            set_instance=self.settings_controller.set_instance,
             show_settings_dialog=self.settings_controller.show_settings_dialog,
             metadata_controller=self.metadata_controller,
         )
@@ -167,32 +141,7 @@ class AppController(QObject):
         # event loop would block forever with no visible windows.
         if not self.main_window.isVisible():
             return 0
-        if not AppInfo().is_appimage:
-            return self.app.exec()
-
-        startup_timer = QTimer(self)
-        startup_timer.setSingleShot(True)
-        startup_timer.timeout.connect(self._cleanup_appimage_backup)
-        startup_timer.start(0)
-        try:
-            return self.app.exec()
-        finally:
-            startup_timer.stop()
-
-    def _cleanup_appimage_backup(self) -> None:
-        """Remove the previous AppImage after GUI startup completes."""
-        if not self.main_window.isVisible():
-            return
-        appimage = AppInfo().appimage_path
-        if appimage is None:
-            return
-        bak = appimage.with_suffix(appimage.suffix + ".bak")
-        if bak.exists():
-            try:
-                bak.unlink()
-                logger.info(f"Cleaned up old AppImage backup: {bak}")
-            except OSError as e:
-                logger.warning(f"Failed to clean up AppImage backup {bak}: {e}")
+        return self.app.exec()
 
     def shutdown_watchdog(self) -> None:
         """Initiates the shutdown procedure for the watchdog."""
@@ -201,3 +150,19 @@ class AppController(QObject):
     def quit(self) -> None:
         """Exits the application."""
         self.app.quit()
+
+
+def _stop_child_processes() -> None:
+    """Stop SteamCMD and other tools so they don't outlive RimSort."""
+    children = psutil.Process().children(recursive=True)
+    for child in children:
+        try:
+            child.terminate()
+        except psutil.NoSuchProcess:
+            pass
+    _, alive = psutil.wait_procs(children, timeout=3)
+    for child in alive:
+        try:
+            child.kill()
+        except psutil.NoSuchProcess:
+            pass

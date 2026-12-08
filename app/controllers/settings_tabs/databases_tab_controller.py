@@ -50,7 +50,6 @@ class DatabaseSourceGroup:
         repo_attr: str,
         url_attr: str,
         display_name: str = "",
-        upload_event: str = "",
         download_event: str = "",
         file_filter: str = "",
     ) -> None:
@@ -60,7 +59,6 @@ class DatabaseSourceGroup:
         self._repo_attr = repo_attr
         self._url_attr = url_attr
         self._display_name = display_name
-        self._upload_event = upload_event
         self._download_event = download_event
         self._file_filter = file_filter
 
@@ -79,10 +77,6 @@ class DatabaseSourceGroup:
 
         choose_btn = getattr(dialog, f"{self._prefix}_local_file_choose_button")
         choose_btn.clicked.connect(lambda: self._on_choose_clicked(dialog))
-
-        if self._upload_event:
-            upload_btn = getattr(dialog, f"{self._prefix}_github_upload_button")
-            upload_btn.clicked.connect(getattr(EventBus(), self._upload_event))
 
         if self._download_event:
             download_btn = getattr(dialog, f"{self._prefix}_github_download_button")
@@ -202,7 +196,6 @@ class DatabasesTabController(BaseTabController):
                 repo_attr="external_community_rules_repo",
                 url_attr="external_community_rules_url",
                 display_name="Community Rules",
-                upload_event="do_upload_community_rules_db_to_github",
                 download_event="do_download_community_rules_db_from_github",
             ),
             DatabaseSourceGroup(
@@ -212,7 +205,6 @@ class DatabasesTabController(BaseTabController):
                 repo_attr="external_steam_metadata_repo",
                 url_attr="external_steam_metadata_url",
                 display_name="Steam Workshop",
-                upload_event="do_upload_steam_workshop_db_to_github",
                 download_event="do_download_steam_workshop_db_from_github",
             ),
             DatabaseSourceGroup(
@@ -222,7 +214,6 @@ class DatabasesTabController(BaseTabController):
                 repo_attr="external_no_version_warning_repo_path",
                 url_attr="external_no_version_warning_url",
                 display_name="No Version Warning",
-                upload_event="do_upload_no_version_warning_db_to_github",
                 download_event="do_download_no_version_warning_db_from_github",
             ),
             DatabaseSourceGroup(
@@ -232,7 +223,6 @@ class DatabasesTabController(BaseTabController):
                 repo_attr="external_use_this_instead_repo_path",
                 url_attr="external_use_this_instead_url",
                 display_name="Use This Instead",
-                upload_event="do_upload_use_this_instead_db_to_github",
                 download_event="do_download_use_this_instead_db_from_github",
                 file_filter="JSON Files (*.json *.json.gz)",
             ),
@@ -243,7 +233,6 @@ class DatabasesTabController(BaseTabController):
                 repo_attr="external_rimworld_versions_repo_path",
                 url_attr="external_rimworld_versions_url",
                 display_name="RimWorld Versions",
-                upload_event="do_upload_rimworld_versions_db_to_github",
                 download_event="do_download_rimworld_versions_db_from_github",
                 file_filter="JSON Files (*.json)",
             ),

@@ -294,8 +294,7 @@ class ImportExportService:
         :return: the path to the saved file
         :raises Exception: on write failure
         """
-        current_instance = self.settings.current_instance
-        config_folder = self.settings.instances[current_instance].config_folder
+        config_folder = self.settings.game.config_folder
         mods_config_path = str(Path(config_folder) / "ModsConfig.xml")
 
         mods_config_data = generate_rimworld_mods_list(
@@ -321,8 +320,7 @@ class ImportExportService:
             return parsed.package_ids
 
         mods_config_path = str(
-            Path(self.settings.instances[self.settings.current_instance].config_folder)
-            / "ModsConfig.xml"
+            Path(self.settings.game.config_folder) / "ModsConfig.xml"
         )
         json_to_xml_write(parsed_to_mods_config_dict(parsed), mods_config_path)
         return parsed.package_ids

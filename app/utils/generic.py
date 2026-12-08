@@ -195,14 +195,6 @@ def scanpath(
             logger.error(f"os.scandir failed for directory {path}: {e}")
 
 
-def directories(mods_path: Path | str) -> list[str]:
-    try:
-        return [entry.path for entry in scanpath(mods_path) if entry.is_dir()]
-    except OSError as e:
-        logger.error(f"Error reading directory {mods_path}: {e}")
-        return []
-
-
 def attempt_chmod(
     func: Callable[[str], Any], path: str, excinfo: BaseException
 ) -> bool:
@@ -625,16 +617,6 @@ def extract_git_dir_name(url: str) -> str:
     return url.rstrip("/").rsplit("/", maxsplit=1)[-1].removesuffix(".git")
 
 
-def extract_git_user_or_org(url: str) -> str:
-    """
-    Function to extract the organization or user name from a git url
-
-    :param url: a string url to a git repository
-    :return: a string that is the organization name of the git repository
-    """
-    return url.rstrip("/").rsplit("/", maxsplit=2)[-2].removesuffix(".git")
-
-
 def extract_page_title_steam_browser(title: str) -> str | None:
     """
     Function to extract the page title from the current Workshop Browser page
@@ -646,16 +628,6 @@ def extract_page_title_steam_browser(title: str) -> str | None:
         return match.group(1)
     else:
         return None
-
-
-def check_valid_http_git_url(url: str) -> bool:
-    """
-    Function to check if a given url is a valid http/s git url
-
-    :param url: a string url to a git repository
-    :return: a boolean indicating whether the url is a valid git url
-    """
-    return url and url != "" and url.startswith("http://") or url.startswith("https://")
 
 
 def get_path_up_to_string(

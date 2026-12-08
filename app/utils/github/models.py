@@ -1,5 +1,3 @@
-from pathlib import Path
-
 from sqlalchemy import (
     Boolean,
     Column,
@@ -8,10 +6,9 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
-    create_engine,
     func,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from app.models.metadata.metadata_db import Base
 
@@ -50,11 +47,3 @@ class GitHubReleaseCache(CacheBase):
     releases_json: Mapped[str] = mapped_column(String, default="[]")
     etag: Mapped[str | None] = mapped_column(String, nullable=True, default=None)
     last_checked = Column(DateTime, default=func.now())
-
-
-def get_cache_session(db_path: Path) -> Session:
-    """Create a session for the global release cache DB."""
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    engine = create_engine(f"sqlite+pysqlite:///{db_path}")
-    CacheBase.metadata.create_all(engine)
-    return sessionmaker(bind=engine)()

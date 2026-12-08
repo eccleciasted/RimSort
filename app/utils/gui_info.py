@@ -108,16 +108,6 @@ class GUIInfo:
         return self._default_font_line_height
 
     @property
-    def default_font_average_char_width(self) -> int:
-        """
-        Get the average character width of the default font.
-
-        Returns:
-            int: The average character width of the default font.
-        """
-        return self._default_font_average_char_width
-
-    @property
     def text_field_margins(self) -> QMargins:
         """
         Get the margins for text fields.

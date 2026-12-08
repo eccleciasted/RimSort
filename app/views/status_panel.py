@@ -1,6 +1,6 @@
 from loguru import logger
 from PySide6.QtCore import QCoreApplication
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton
+from PySide6.QtWidgets import QFrame, QHBoxLayout
 
 from app.models.animations import AnimationLabel
 
@@ -34,12 +34,6 @@ class Status:
 
         # Add the widget to the base layout
         self.layout.addWidget(self.status_text, 1)
-        self.update_available_button = QPushButton(
-            QCoreApplication.translate("Status", "Update available")
-        )
-        self.update_available_button.setObjectName("ApplicationUpdateButton")
-        self.update_available_button.hide()
-        self.layout.addWidget(self.update_available_button)
 
         logger.debug("Finished Status initialization")
 

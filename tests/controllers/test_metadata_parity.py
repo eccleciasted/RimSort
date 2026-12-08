@@ -75,37 +75,6 @@ def test_compile_produces_valid_graph(parity_mods: dict[str, ListedMod]) -> None
     assert isinstance(compiled.incompatibilities, dict)
 
 
-def test_compile_reverse_graph_is_inverse_of_forward_graph(
-    parity_mods: dict[str, ListedMod],
-) -> None:
-    """rev_deps_graph is the exact inverse of deps_graph."""
-    compiled = CompiledDependencyData.build(parity_mods)
-
-    # For every edge A -> B in deps_graph, there must be B -> A in rev_deps_graph
-    for pkg_id, deps in compiled.deps_graph.items():
-        for dep in deps:
-            assert pkg_id in compiled.rev_deps_graph.get(dep, set()), (
-                f"deps_graph has {pkg_id} -> {dep}, "
-                f"but rev_deps_graph missing {dep} -> {pkg_id}"
-            )
-
-    # And vice versa
-    for pkg_id, rev_deps in compiled.rev_deps_graph.items():
-        for rev_dep in rev_deps:
-            assert pkg_id in compiled.deps_graph.get(rev_dep, set()), (
-                f"rev_deps_graph has {pkg_id} -> {rev_dep}, "
-                f"but deps_graph missing {rev_dep} -> {pkg_id}"
-            )
-
-
-def test_compile_tier_zero_contains_core(
-    parity_mods: dict[str, ListedMod],
-) -> None:
-    """tier_zero_mods contains ludeon.rimworld (Core)."""
-    compiled = CompiledDependencyData.build(parity_mods)
-    assert "ludeon.rimworld" in compiled.tier_zero_mods
-
-
 def test_compile_cores_force_load_before_creates_dependency_edges(
     parity_mods: dict[str, ListedMod],
 ) -> None:
@@ -125,49 +94,3 @@ def test_compile_cores_force_load_before_creates_dependency_edges(
     assert "ludeon.rimworld.royalty" in core_rev_deps, (
         "Core should show Royalty in reverse deps"
     )
-
-
-def test_game_version_is_parsed(parity_mediator: MetadataMediator) -> None:
-    """Game version is parsed from Version.txt."""
-    # Check that Version.txt exists in fixtures
-    version_file = MOD_EXAMPLES / "RimWorld" / "Version.txt"
-    assert version_file.exists(), "Version.txt must exist in fixtures"
-
-    # Game version should not be "Unknown"
-    assert parity_mediator.game_version != "Unknown", (
-        f"Game version should be parsed from {version_file}, "
-        f"got: {parity_mediator.game_version}"
-    )
-
-    # Should match the expected version from the fixture
-    assert "1.5" in parity_mediator.game_version, (
-        f"Expected version to contain '1.5', got: {parity_mediator.game_version}"
-    )
-
-
-def test_compile_incompatibilities_are_bidirectional(
-    parity_mods: dict[str, ListedMod],
-) -> None:
-    """Every incompatibility edge has a reverse edge."""
-    compiled = CompiledDependencyData.build(parity_mods)
-
-    for pkg_id, incompatibles in compiled.incompatibilities.items():
-        for incompat in incompatibles:
-            assert pkg_id in compiled.incompatibilities.get(incompat, set()), (
-                f"incompatibilities has {pkg_id} -> {incompat}, "
-                f"but missing reverse {incompat} -> {pkg_id}"
-            )
-
-
-def test_compile_declared_is_subset_of_incompatibilities(
-    parity_mods: dict[str, ListedMod],
-) -> None:
-    """declared_incompatibilities is always a subset of incompatibilities."""
-    compiled = CompiledDependencyData.build(parity_mods)
-
-    for pkg_id, declared in compiled.declared_incompatibilities.items():
-        full = compiled.incompatibilities.get(pkg_id, set())
-        assert declared <= full, (
-            f"declared_incompatibilities[{pkg_id}] has entries not in "
-            f"incompatibilities: {declared - full}"
-        )

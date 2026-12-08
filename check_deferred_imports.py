@@ -28,6 +28,8 @@ ALLOWED: set[str] = {
     "app/utils/generic.py: from app.utils.privatebin import upload_to_privatebin",
     # Window import is heavy; TYPE_CHECKING also covers the type
     "app/controllers/main_content_controller.py: from app.windows.github_mods_panel import GitHubModsPanel",
+    # WebKit bridge only loads once the Workshop browser opens
+    "app/views/main_content_panel.py: from app.utils.steam.steambrowser.browser import SteamBrowser",
     # View dialog import is deferred to avoid a circular import chain
     "app/controllers/main_content_controller.py: from app.views.download_rimworld_dialog import DownloadRimWorldDialog",
     # Genuine circular: settings_dialog ↔ language_controller

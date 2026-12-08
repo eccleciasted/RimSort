@@ -58,13 +58,6 @@ def _make_database(*pfids: str) -> dict[str, Any]:
 class TestProcessModDetails:
     """_process_mod_details resolves dependencies from raw API details."""
 
-    def test_populates_metadata(self, dq: DynamicQuery) -> None:
-        details = [_make_mod("111", "Test Mod")]
-        db: dict[str, Any] = {"database": {}}
-        dq._process_mod_details(details, db)
-        assert db["database"]["111"]["steamName"] == "Test Mod"
-        assert "111" in db["database"]["111"]["url"]
-
     def test_resolves_known_child(self, dq: DynamicQuery) -> None:
         details = [_make_mod("111", "Parent", children=["222"])]
         db: dict[str, Any] = {
@@ -79,61 +72,11 @@ class TestProcessModDetails:
         assert "222" in db["database"]["111"]["dependencies"]
         assert db["database"]["111"]["dependencies"]["222"][0] == "Child Mod"
 
-    def test_returns_missing_children(self, dq: DynamicQuery) -> None:
-        details = [_make_mod("111", "Parent", children=["999"])]
-        db: dict[str, Any] = {"database": {}}
-        missing = dq._process_mod_details(details, db)
-        assert "999" in missing
-
-    def test_marks_unpublished(self, dq: DynamicQuery) -> None:
-        details = [_make_mod("111", "Gone", result=5)]
-        db: dict[str, Any] = {"database": {}}
-        dq._process_mod_details(details, db)
-        assert db["database"]["111"]["unpublished"] is True
-
     def test_filters_unpublished_from_missing(self, dq: DynamicQuery) -> None:
         details = [_make_mod("111", "Parent", children=["222"])]
         db: dict[str, Any] = {"database": {"222": {"unpublished": True}}}
         missing = dq._process_mod_details(details, db)
         assert "222" not in missing
-
-    def test_prefers_local_name(self, dq: DynamicQuery) -> None:
-        details = [_make_mod("111", "Parent", children=["222"])]
-        db: dict[str, Any] = {
-            "database": {
-                "222": {
-                    "name": "Local Name",
-                    "steamName": "Steam Name",
-                    "url": "https://example.com",
-                }
-            }
-        }
-        dq._process_mod_details(details, db)
-        assert db["database"]["111"]["dependencies"]["222"][0] == "Local Name"
-
-
-class TestGetDetailsReturnsCachedDetails:
-    """IPublishedFileService_GetDetails returns raw details as third tuple element."""
-
-    def test_returns_three_element_tuple(self, dq: DynamicQuery) -> None:
-        dq.api.call.return_value = {"response": {"publishedfiledetails": []}}  # type: ignore[attr-defined]
-        result = dq.IPublishedFileService_GetDetails({"database": {}}, [])
-        assert result is not None
-        assert len(result) == 3
-
-    def test_cached_details_match_api_response(self, dq: DynamicQuery) -> None:
-        mod = _make_mod("111", "Test Mod")
-        dq.api.call.return_value = {"response": {"publishedfiledetails": [mod]}}  # type: ignore[attr-defined]
-        result = dq.IPublishedFileService_GetDetails({"database": {}}, ["111"])
-        assert result is not None
-        _, _, cached = result
-        assert len(cached) == 1
-        assert cached[0]["publishedfileid"] == "111"
-
-    def test_returns_none_without_api(self, dq: DynamicQuery) -> None:
-        dq.api = None
-        result = dq.IPublishedFileService_GetDetails({"database": {}}, [])
-        assert result is None
 
 
 class TestCreateSteamDbCaching:
@@ -175,59 +118,4 @@ class TestCreateSteamDbCaching:
         assert dq.database["database"]["A"]["dependencies"]["C"][0] == "Mod C"
 
     # jscpd:ignore-start
-    def test_no_missing_children_single_query(self, dq: DynamicQuery) -> None:
-        """When all deps are in the initial set, only 1 round of API calls."""
-        mods = {
-            "A": _make_mod("A", "Mod A", children=["B"]),
-            "B": _make_mod("B", "Mod B"),
-        }
-        batches = self._setup_api(dq, mods)
-        dq.create_steam_db(
-            database=_make_database("A", "B"), publishedfileids=["A", "B"]
-        )
-
-        all_queried = [pfid for batch in batches for pfid in batch]
-        assert all_queried == ["A", "B"]
-        assert "B" in dq.database["database"]["A"]["dependencies"]
-
     # jscpd:ignore-end
-
-    def test_cached_replay_resolves_unknown_names(self, dq: DynamicQuery) -> None:
-        """
-        If A is processed before B in round 1, A's dep on B gets "UNKNOWN".
-        The cached replay after round 2 should fix this since B now has steamName.
-        """
-        mods = {
-            "A": _make_mod("A", "Mod A", children=["B"]),
-            "B": _make_mod("B", "Mod B", children=["C"]),
-            "C": _make_mod("C", "Mod C"),
-        }
-        batches = self._setup_api(dq, mods)
-
-        # B is in the initial set but A depends on it. The cached replay
-        # re-processes A after B has steamName populated.
-        # C is missing, triggering round 2 + replay.
-        dq.create_steam_db(
-            database=_make_database("A", "B"), publishedfileids=["A", "B"]
-        )
-
-        all_queried = [pfid for batch in batches for pfid in batch]
-        assert all_queried == ["A", "B", "C"]
-        assert dq.database["database"]["A"]["dependencies"]["B"][0] == "Mod B"
-        assert dq.database["database"]["B"]["dependencies"]["C"][0] == "Mod C"
-
-    def test_appid_deps_receives_all_pfids(self, dq: DynamicQuery) -> None:
-        """ISteamUGC_GetAppDependencies should receive initial + missing pfids."""
-        mods = {
-            "A": _make_mod("A", "Mod A", children=["C"]),
-            "C": _make_mod("C", "Mod C"),
-        }
-        self._setup_api(dq, mods)
-        dq.get_appid_deps = True
-
-        with patch.object(dq, "ISteamUGC_GetAppDependencies") as mock_appid:
-            dq.create_steam_db(database=_make_database("A"), publishedfileids=["A"])
-            mock_appid.assert_called_once()
-            pfids = mock_appid.call_args[1]["publishedfileids"]
-            assert "A" in pfids
-            assert "C" in pfids

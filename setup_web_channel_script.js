@@ -364,21 +364,15 @@ function rimsortSetupPageObserver(callback) {
 	window._rimsortObserver.observe(root, { childList: true, subtree: true });
 }
 
-function rimsortWaitForQWebChannel(callback, attempt) {
-	if (attempt === undefined) {
-		attempt = 0;
-	}
-	if (typeof QWebChannel !== 'undefined' && typeof qt !== 'undefined' && qt.webChannelTransport) {
-		callback();
-		return;
-	}
-	if (attempt >= 20) {
-		console.error("QWebChannel is not defined. Cannot setup bridge.");
-		return;
-	}
-	setTimeout(function() {
-		rimsortWaitForQWebChannel(callback, attempt + 1);
-	}, 50);
+function rimsortCreateBridge() {
+	const post = function(msg) {
+		window.webkit.messageHandlers.rimsort.postMessage(msg);
+	};
+	return {
+		add_mod_from_js: function(id, title) { post({ cmd: 'add', id: id, title: title }); },
+		remove_mod_from_js: function(id) { post({ cmd: 'remove', id: id }); },
+		on_url_changed: function(url) { post({ cmd: 'url', url: url }); },
+	};
 }
 
 function rimsortInstallHistoryUrlSync() {
@@ -428,10 +422,9 @@ function setupRimSortWorkshopBridge(installedMods, addedMods) {
 		return;
 	}
 
-	new QWebChannel(qt.webChannelTransport, function(channel) {
-		window.browserBridge = channel.objects.browserBridge;
+	(function() {
+		window.browserBridge = rimsortCreateBridge();
 		window._rimsortBridgeReady = true;
-		console.log("QWebChannel bridge to Python ready!");
 		rimsortInstallHistoryUrlSync();
 
 		window.updateModBadge = function(modId, status) {
@@ -633,14 +626,12 @@ function setupRimSortWorkshopBridge(installedMods, addedMods) {
 				window.rimsortInjectHubAddButtons();
 			});
 		}
-	});
+	})();
 }
 
 function rimsortScheduleWorkshopSetup(installed, added) {
 	const run = function() {
-		rimsortWaitForQWebChannel(function() {
-			setupRimSortWorkshopBridge(installed, added);
-		});
+		setupRimSortWorkshopBridge(installed, added);
 	};
 	const schedule = function() {
 		if (INJECT_DELAY_MS <= 0) {

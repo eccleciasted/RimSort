@@ -33,7 +33,7 @@ def test_load_closes_settings_file_before_save(
     startup (issue #2317).
     """
     settings_file = tmp_path / "settings.json"
-    settings_file.write_text("{}", encoding="utf-8")
+    settings_file.write_text('{"instances": {"Default": {}}}', encoding="utf-8")
     settings = _make_settings(settings_file)
 
     open_handles: list[Any] = []
@@ -100,7 +100,7 @@ def test_load_continues_when_load_time_save_fails(
     ):
         settings.load()
 
-    assert settings.instances[DEFAULT_INSTANCE_NAME].workshop_folder == ""
+    assert settings.game.workshop_folder == ""
 
 
 def test_load_persists_steam_integration_fixes(tmp_path: Path) -> None:
@@ -132,11 +132,11 @@ def test_load_persists_steam_integration_fixes(tmp_path: Path) -> None:
 
     settings.load()
 
-    instance = settings.instances[DEFAULT_INSTANCE_NAME]
+    instance = settings.game
     assert instance.steam_client_integration is False
     assert instance.workshop_folder == ""
     saved = json.loads(settings_file.read_text(encoding="utf-8"))
-    assert saved["instances"][DEFAULT_INSTANCE_NAME]["workshop_folder"] == ""
+    assert saved["game"]["workshop_folder"] == ""
 
 
 def test_load_creates_missing_settings_file(tmp_path: Path) -> None:

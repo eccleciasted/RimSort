@@ -7,7 +7,6 @@ from xml.dom import minidom
 
 from charset_normalizer import from_bytes
 from loguru import logger
-from psutil import Process
 from PySide6.QtCore import QObject, QThread, QTimer, Signal
 
 from app.controllers.metadata_controller import (
@@ -61,18 +60,9 @@ class SearchWorker(QThread):
         self.active_mod_ids = active_mod_ids
         self.scope = scope
         self.searcher = FileSearch()
-        self.processed_files = 0
-        self.found_files = 0
-
         # Pass ignore extensions to the search options
         if self.options.get("file_type", "All Files") == "All Files":
             self.options["ignore_extensions"] = IGNORE_EXTENSIONS
-
-        # Memory monitoring
-        self.memory_check_interval = 100  # Check memory usage every 100 files
-        self.memory_warning_threshold = 0.85  # 85% of available memory
-        self.last_memory_check = 0
-        self.memory_warning_shown = False
 
         # Set thread priority to lower to avoid UI freezing
         if self.isRunning():
@@ -115,34 +105,6 @@ class SearchWorker(QThread):
         logger.info(
             f"Auto-selected search algorithm: {self.options['algorithm']} for {file_type}"
         )
-
-    def _check_memory_usage(self) -> bool:
-        """
-        Check current memory usage and emit a warning if it's too high.
-        Returns True if memory usage is acceptable, False if it's too high.
-        """
-        try:
-            process = Process()
-            memory_info = process.memory_info()
-            memory_percent = process.memory_percent()
-
-            logger.debug(
-                f"Memory usage: {memory_info.rss / (1024 * 1024):.1f} MB ({memory_percent:.1f}%)"
-            )
-
-            if (
-                memory_percent > self.memory_warning_threshold
-                and not self.memory_warning_shown
-            ):
-                logger.warning(
-                    f"High memory usage detected: {memory_percent:.1f}%. Consider optimizing the search."
-                )
-                self.memory_warning_shown = True
-
-            return memory_percent <= self.memory_warning_threshold
-        except Exception as e:
-            logger.error(f"Error checking memory usage: {e}")
-            return True
 
     # jscpd:ignore-start
     def _read_file_with_fallback(self, file_path: str) -> str:
@@ -494,44 +456,11 @@ class SearchWorker(QThread):
             # Return empty string to fall back to standard preview
             return ""
 
-    def _should_process_mod(self, mod_path: str) -> bool:
-        """
-        Check if mod should be processed based on active/inactive filter
-
-        Parameters:
-        - mod_path: Path to the mod folder
-
-        Returns:
-        - True if the mod should be processed, False otherwise
-        """
-        scope = self.options.get("scope", "all mods")
-        if scope == "all mods":
-            return True
-
-        # If we're directly searching in specific mod folders and no mod_ids provided,
-        # we can skip the filtering since the paths are already filtered
-        if self.active_mod_ids is None:
-            return True
-
-        # get mod ID from folder name
-        mod_id = os.path.basename(mod_path)
-        if self.active_mod_ids is None:
-            return False
-        is_active = mod_id in self.active_mod_ids
-
-        return (scope == "active mods" and is_active) or (
-            scope == "inactive mods" and not is_active
-        )
-
     def run(self) -> None:
         try:
             logger.info(f"Starting search with text: {self.pattern}")
             logger.info(f"Search options: {self.options}")
             logger.info(f"Search paths: {self.root_paths}")
-
-            # Initialize counters
-            self.processed_files = 0
-            self.found_files = 0
 
             # Start with an estimate and reset timer
             logger.info("Starting search...")
@@ -630,44 +559,11 @@ class FileSearchController(QObject):
         self.dialog.search_input.returnPressed.connect(self._on_search_clicked)
         self.dialog.filter_input.textChanged.connect(self._on_filter_changed)
 
-    def set_active_mod_ids(self, active_mod_ids: set[str]) -> None:
-        """
-        Update the list of active mod IDs used for filtering searches.
-
-        Args:
-            active_mod_ids (Set[str]): Set of active mod IDs.
-        """
-        self.active_mod_ids = active_mod_ids
-
-    def get_search_paths(self) -> list[str]:
-        """
-        Get the list of search paths from the dialog's search options.
-
-        Returns:
-            List[str]: List of directory paths to search.
-        """
-        return self.dialog.get_search_options().get("paths", [])
-
-    def get_search_text(self) -> str:
-        """
-        Get the current search text from the dialog input.
-
-        Returns:
-            str: The search text entered by the user.
-        """
-        return self.dialog.search_input.text()
-
     def clear_results(self) -> None:
         """
         Clear the current search results and notify listeners.
         """
         self.search_results.clear()
-        self.search_results_updated.emit()
-
-    def update_results(self) -> None:
-        """
-        Notify listeners that the search results have been updated.
-        """
         self.search_results_updated.emit()
 
     def _setup_search_worker(
@@ -753,7 +649,7 @@ class FileSearchController(QObject):
 
         # Set search paths based on the active scope
         root_paths = []
-        instance = self.settings.instances[self.settings.current_instance]
+        instance = self.settings.game
 
         if scope == "all mods":
             root_paths = self.all_mods_path()
@@ -849,74 +745,14 @@ class FileSearchController(QObject):
 
         return root_paths
 
-    def get_specific_mod_paths(self, mod_ids: set[str]) -> list[str]:
-        """
-        Get direct paths to specific mods based on their IDs.
-
-        Args:
-            mod_ids (set[str]): Set of mod IDs.
-
-        Returns:
-            List[str]: List of mod folder paths for the specified mod IDs.
-        """
-        if not mod_ids:
-            return []
-
-        instance = self.settings.instances[self.settings.current_instance]
-        specific_paths = []
-
-        # Check local folder
-        if instance.local_folder and instance.local_folder != "":
-            local_folder = os.path.abspath(instance.local_folder)
-            for mod_id in mod_ids:
-                mod_path = os.path.join(local_folder, mod_id)
-                if os.path.isdir(mod_path):
-                    specific_paths.append(mod_path)
-
-        # Check workshop folder
-        if instance.workshop_folder and instance.workshop_folder != "":
-            workshop_folder = os.path.abspath(instance.workshop_folder)
-            for mod_id in mod_ids:
-                mod_path = os.path.join(workshop_folder, mod_id)
-                if os.path.isdir(mod_path):
-                    specific_paths.append(mod_path)
-
-        return specific_paths
-
     def _resolve_config_mods(self) -> tuple[ModsConfigStatus, list[str], list[str]]:
-        instance = self.settings.instances[self.settings.current_instance]
+        instance = self.settings.game
         config_path = Path(instance.config_folder) / "ModsConfig.xml"
         status, package_ids = read_mods_config_for_display(config_path)
         active_uuids, inactive_uuids, _, _ = (
             self.metadata_controller.get_mods_from_list(package_ids)
         )
         return status, active_uuids, inactive_uuids
-
-    def get_active_mods_paths(self) -> list[str]:
-        """
-        Get direct paths to active mod folders only.
-
-        Returns:
-            List[str]: List of active mod folder paths.
-        """
-        _, active_uuids, _ = self._resolve_config_mods()
-        logger.info(f"Getting paths for {len(active_uuids)} active mods from mod list")
-        return get_mod_paths(active_uuids)
-
-    def get_inactive_mods_paths(self) -> list[str]:
-        """
-        Get direct paths to inactive mod folders only.
-
-        Returns:
-            List[str]: List of inactive mod folder paths.
-        """
-        status, _, inactive_uuids = self._resolve_config_mods()
-        if status is ModsConfigStatus.INVALID:
-            return []
-        logger.info(
-            f"Getting paths for {len(inactive_uuids)} inactive mods from mod list"
-        )
-        return get_mod_paths(inactive_uuids)
 
     def _on_stop_clicked(self) -> None:
         """

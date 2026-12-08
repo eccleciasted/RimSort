@@ -166,14 +166,11 @@ def create_backup_in_thread(settings: Settings) -> None:
 
     logger.info("Starting daily save backup in a background thread...")
 
-    current_instance = settings.instances.get(settings.current_instance)
-    if not current_instance or not current_instance.config_folder:
-        logger.warning(
-            "No active instance or config folder path found. Cannot perform backup."
-        )
+    if not settings.game.config_folder:
+        logger.warning("No config folder path found. Cannot perform backup.")
         return
 
-    config_path = Path(current_instance.config_folder)
+    config_path = Path(settings.game.config_folder)
     saves_path = config_path.parent / "Saves"
     backup_dir = AppInfo().game_saves_backups_folder
 

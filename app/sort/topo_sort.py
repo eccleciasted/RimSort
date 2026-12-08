@@ -1,6 +1,5 @@
 from collections.abc import Mapping
 
-import networkx as nx
 from loguru import logger
 from PySide6.QtCore import QCoreApplication
 from toposort import CircularDependencyError, toposort
@@ -68,9 +67,32 @@ def do_topo_sort(
     return reordered
 
 
+def _find_cycles(graph: dict[str, set[str]]) -> list[list[str]]:
+    cycles: list[list[str]] = []
+    done: set[str] = set()
+    for root in graph:
+        if root in done:
+            continue
+        stack = [root]
+        on_stack = {root: 0}
+        iters = [iter(graph.get(root, ()))]
+        while iters:
+            node = next(iters[-1], None)
+            if node is None:
+                iters.pop()
+                done.add(on_stack_node := stack.pop())
+                del on_stack[on_stack_node]
+            elif node in on_stack:
+                cycles.append(stack[on_stack[node] :])
+            elif node not in done:
+                on_stack[node] = len(stack)
+                stack.append(node)
+                iters.append(iter(graph.get(node, ())))
+    return cycles
+
+
 def find_circular_dependencies(dependency_graph: dict[str, set[str]]) -> None:
-    graph = nx.DiGraph(dependency_graph)  # type: ignore
-    cycles = list(nx.simple_cycles(graph))
+    cycles = _find_cycles(dependency_graph)
 
     cycle_strings = []
     if cycles:

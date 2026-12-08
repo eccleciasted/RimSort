@@ -29,7 +29,7 @@ class InternalToolsTabController(BaseTabController):
 
     def update_view_from_model(self) -> None:
         # --- SteamCMD ---
-        instance = self.settings.instances[self.settings.current_instance]
+        instance = self.settings.game
 
         self.dialog.steamcmd_validate_downloads_checkbox.setChecked(
             self.settings.steamcmd_validate_downloads
@@ -72,7 +72,7 @@ class InternalToolsTabController(BaseTabController):
 
     def update_model_from_view(self) -> None:
         # --- SteamCMD ---
-        instance = self.settings.instances[self.settings.current_instance]
+        instance = self.settings.game
 
         self.settings.steamcmd_validate_downloads = (
             self.dialog.steamcmd_validate_downloads_checkbox.isChecked()

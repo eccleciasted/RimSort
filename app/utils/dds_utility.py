@@ -19,12 +19,8 @@ class DDSUtility:
         logger.info(
             "Running checks for deleting DDS files without corresponding PNG files..."
         )
-        local_mods_target = self.settings.instances[
-            self.settings.current_instance
-        ].local_folder
-        workshop_mods_target = self.settings.instances[
-            self.settings.current_instance
-        ].workshop_folder
+        local_mods_target = self.settings.game.local_folder
+        workshop_mods_target = self.settings.game.workshop_folder
 
         # Combine both paths to search for DDS files
         combined_paths = [local_mods_target, workshop_mods_target]

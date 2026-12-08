@@ -97,35 +97,6 @@ class LogPatternManager:
         re.VERBOSE,
     )
 
-    @classmethod
-    def get_highlight_patterns(cls) -> list[tuple[re.Pattern[str], str]]:
-        """Get all patterns for syntax highlighting with their priority order."""
-        return [
-            (cls.TIMESTAMP_PATTERN, "timestamp"),
-            (cls.INFO_PATTERN, "info"),
-            (cls.KEYBIND_PATTERN, "keybind"),
-            (cls.MOD_ISSUE_PATTERN, "mod_issue"),
-            (cls.WARNING_PATTERN, "warning"),
-            (cls.WARNING_SHORT_PATTERN, "warning"),
-            (cls.ERROR_PATTERN, "error"),
-            (cls.ERROR_SHORT_PATTERN, "error"),
-            (cls.EXCEPTION_PATTERN, "exception"),
-            (cls.STACK_TRACE_PATTERN, "exception"),
-        ]
-
-    @classmethod
-    def get_filter_pattern(cls, filter_name: str) -> re.Pattern[str] | None:
-        """Get pattern for specific filter type."""
-        patterns = {
-            "info": cls.INFO_FILTER_PATTERN,
-            "keybind": cls.KEYBIND_FILTER_PATTERN,
-            "mod_issue": cls.MOD_ISSUE_FILTER_PATTERN,
-            "warning": cls.WARNING_FILTER_PATTERN,
-            "error": cls.ERROR_FILTER_PATTERN,
-            "exception": cls.EXCEPTION_FILTER_PATTERN,
-        }
-        return patterns.get(filter_name.lower())
-
 
 class LogContentStorage:
     """Memory-efficient storage for log content using chunked storage."""
@@ -192,22 +163,6 @@ class LogContentStorage:
     def get_full_content(self) -> str:
         """Get the full content as a string (use sparingly)."""
         return "".join(self.chunks)
-
-    def get_lines(self, start_line: int = 0, end_line: int | None = None) -> list[str]:
-        """Get specific lines efficiently without loading entire content."""
-        lines = []
-        current_line = 0
-
-        for chunk in self.chunks:
-            chunk_lines = chunk.splitlines(keepends=True)
-            for line in chunk_lines:
-                if current_line >= start_line:
-                    lines.append(line)
-                    if end_line and current_line >= end_line:
-                        return lines
-                current_line += 1
-
-        return lines
 
     def __len__(self) -> int:
         return self.total_size
@@ -431,8 +386,7 @@ class PlayerLogTab(QWidget):
 
     def _get_player_log_path(self) -> Path | None:
         try:
-            current_instance: str = self.settings.current_instance
-            config_folder: str = self.settings.instances[current_instance].config_folder
+            config_folder: str = self.settings.game.config_folder
             player_log_dir = Path(config_folder).parent
             if self.metadata_controller.is_waylith:
                 player_log_dir /= "Logs"

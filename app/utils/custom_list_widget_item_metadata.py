@@ -2,19 +2,11 @@ from typing import Any
 
 from loguru import logger
 from PySide6.QtGui import QColor
-from sqlalchemy.orm.session import Session
 
 from app.controllers.metadata_controller import MetadataController
-from app.controllers.metadata_db_controller import AuxMetadataController
+from app.models.metadata.metadata_db import AuxMetadataEntry
 from app.models.metadata.metadata_structure import AboutXmlMod, ModType
 from app.models.settings import Settings
-from app.utils.aux_db_utils import (
-    auxdb_get_aux_db_entry,
-    auxdb_get_mod_color,
-    auxdb_get_mod_tags,
-    auxdb_get_mod_user_notes,
-    auxdb_get_mod_warning_toggled,
-)
 from app.utils.mod_utils import resolve_workshop_updated_timestamp
 
 
@@ -40,8 +32,7 @@ class CustomListWidgetItemMetadata:
         mod_tags: list[str] | None = None,
         alternative: str | None = None,
         list_type: str | None = None,
-        aux_metadata_controller: AuxMetadataController | None = None,
-        aux_metadata_session: Session | None = None,
+        aux_entry: AuxMetadataEntry | None = None,
     ) -> None:
         """
         Must provide a path, the rest is optional.
@@ -61,8 +52,7 @@ class CustomListWidgetItemMetadata:
         :param mismatch: a bool representing whether the widget's item has a version mismatch
         :param mod_color: QColor, the color of the mod's text/background in the modlist
         :param alternative: a string representing whether the widget's item has an alternative mod
-        :param aux_metadata_controller: AuxMetadataController, an instance of the controller used for fetching mod color
-        :param aux_metadata_session: Session, an instance of the session used for fetching mod color
+        :param aux_entry: the mod's Aux Metadata DB entry, source of color, notes, tags and warning toggle
         """
         # Do not cache the metadata controller, aux metadata controller or settings controller
         # They will cause freezes/crashes when dragging mods from inactive->active or vice versa
@@ -74,42 +64,29 @@ class CustomListWidgetItemMetadata:
         self.warnings = warnings
         self.filtered = filtered
         self.hidden_by_filter = hidden_by_filter
-        if not warning_toggled:
-            self.warning_toggled = auxdb_get_mod_warning_toggled(
-                settings, path, aux_metadata_controller, aux_metadata_session
-            )
-        else:
-            self.warning_toggled = warning_toggled
+        self.warning_toggled = warning_toggled or (
+            aux_entry is not None and aux_entry.ignore_warnings
+        )
         self.invalid = (
             invalid if invalid is not None else self.get_invalid_by_path(path)
         )
         self.mismatch = (
             mismatch if mismatch is not None else self.get_mismatch_by_path(path)
         )
-        if mod_color is None:
-            self.mod_color = auxdb_get_mod_color(
-                settings, path, aux_metadata_controller, aux_metadata_session
-            )
-        else:
-            self.mod_color = mod_color
+        if mod_color is None and aux_entry is not None and aux_entry.color_hex:
+            mod_color = QColor(aux_entry.color_hex)
+        self.mod_color = mod_color
         self.alternative = (
             alternative
             if alternative is not None
             else self.get_alternative_by_path(path)
         )
-        self.mod_tags = (
-            auxdb_get_mod_tags(
-                settings, path, aux_metadata_controller, aux_metadata_session
-            )
-            if mod_tags is None
-            else mod_tags
-        )
+        if mod_tags is None:
+            mod_tags = sorted(t.tag for t in aux_entry.tags) if aux_entry else []
+        self.mod_tags = mod_tags
         # Workshop update timestamp, only resolved when the indicator is enabled
-        # (avoids an extra aux DB lookup per item when the feature is off).
         self.updated_timestamp: int | None = (
-            self.get_updated_timestamp_by_path(
-                path, settings, aux_metadata_controller, aux_metadata_session
-            )
+            self.get_updated_timestamp_by_path(path, aux_entry)
             if settings.mod_list_updated_indicator
             else None
         )
@@ -119,16 +96,7 @@ class CustomListWidgetItemMetadata:
         self.startup_impact_tooltip: str = ""
         # Persist list type for UI logic that depends on which list the item is in (Active/Inactive)
         self.list_type = list_type
-
-        logger.debug(
-            f"Finished initializing CustomListWidgetItemMetadata for path: {path}"
-        )
-        if user_notes == "":
-            self.user_notes = auxdb_get_mod_user_notes(
-                settings, path, aux_metadata_controller, aux_metadata_session
-            )
-        else:
-            self.user_notes = user_notes
+        self.user_notes = user_notes or (aux_entry.user_notes if aux_entry else "")
 
     def get_invalid_by_path(self, path: str) -> bool:
         """
@@ -162,11 +130,7 @@ class CustomListWidgetItemMetadata:
             return False
 
     def get_updated_timestamp_by_path(
-        self,
-        path: str,
-        settings: Settings,
-        aux_metadata_controller: AuxMetadataController | None,
-        aux_metadata_session: Session | None,
+        self, path: str, aux_entry: AuxMetadataEntry | None
     ) -> int | None:
         """
         Get the workshop update timestamp for the mod by its path.
@@ -189,10 +153,7 @@ class CustomListWidgetItemMetadata:
             ModType.STEAM_CMD,
         ):
             return None
-        entry = auxdb_get_aux_db_entry(
-            settings, path, aux_metadata_controller, aux_metadata_session
-        )
-        return resolve_workshop_updated_timestamp(entry)
+        return resolve_workshop_updated_timestamp(aux_entry)
 
     def get_alternative_by_path(self, path: str) -> str | None:
         """

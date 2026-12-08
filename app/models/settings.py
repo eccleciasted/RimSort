@@ -1,10 +1,8 @@
 import json
 import sys
 from json import JSONDecodeError
-from os import path, rename
 from pathlib import Path
-from shutil import copy2, copytree, rmtree
-from time import time
+from shutil import copy2
 from typing import Any
 
 import msgspec
@@ -12,8 +10,7 @@ from loguru import logger
 from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QApplication
 
-from app.controllers.instance_controller import InstanceController
-from app.models.instance import Instance
+from app.models.game_setup import GameSetup
 from app.utils.acf_utils import (
     is_rimworld_workshop_folder,
     validate_acf_file_exists,
@@ -22,12 +19,9 @@ from app.utils.app_info import AppInfo
 from app.utils.constants import (
     DEFAULT_INSTANCE_NAME,
     INSTANCE_FOLDER_NAME,
-    STEAM_FOLDER_NAME,
-    STEAMCMD_FOLDER_NAME,
     SortMethod,
 )
 from app.utils.event_bus import EventBus
-from app.utils.generic import handle_remove_read_only
 from app.utils.json_utils import atomic_json_dump
 from app.views.dialogue import BinaryChoiceDialog, InformationBox
 
@@ -54,7 +48,6 @@ class Settings(QObject):
         self._debug_file = AppInfo().app_storage_folder / "DEBUG"
 
         # RimSort Update check
-        self.check_for_update_startup: bool = True
 
         # Databases
         self.external_steam_metadata_source: str = "Configured URL"
@@ -224,12 +217,9 @@ class Settings(QObject):
         self.clear_moves_dlc: bool = False
 
         # Update backup settings
-        self.enable_backup_before_update: bool = True
-        self.max_backups: int = 3
 
         # Authentication
         self.rentry_auth_code: str = ""
-        self.github_username: str = ""
         self.github_token: str = ""
 
         # GitHub Mod Updates
@@ -242,14 +232,11 @@ class Settings(QObject):
         # Player Log
         self.auto_load_player_log_on_startup: bool = False
 
+        self.game: GameSetup = GameSetup()
+
         # Instances
         self.current_instance: str = DEFAULT_INSTANCE_NAME
-        self.current_instance_path: str = str(
-            Path(AppInfo().app_storage_folder)
-            / INSTANCE_FOLDER_NAME
-            / self.current_instance
-        )
-        self.instances: dict[str, Instance] = {DEFAULT_INSTANCE_NAME: Instance()}
+        self.instances: list[str] = [DEFAULT_INSTANCE_NAME]
 
         # Color Picker Custom Colors (Store as hex)
         self.color_picker_custom_colors: list[str] = []
@@ -263,21 +250,13 @@ class Settings(QObject):
 
     @property
     def aux_db_path(self) -> Path:
-        """
-        Get the path to the auxiliary metadata database for the current instance.
-        """
-
-        instance = self.instances[self.current_instance]
-        # Default instance never uses override
-        override = (
-            ""
-            if self.current_instance == DEFAULT_INSTANCE_NAME
-            else instance.instance_folder_override
+        """Auxiliary metadata database of the current instance."""
+        return (
+            AppInfo().app_storage_folder
+            / INSTANCE_FOLDER_NAME
+            / self.current_instance
+            / "aux_metadata.db"
         )
-        instance_path = InstanceController.get_instance_folder_path(
-            self.current_instance, override
-        )
-        return instance_path / "aux_metadata.db"
 
     def __setattr__(self, key: str, value: Any) -> None:
         # If private attribute, set it normally
@@ -299,130 +278,7 @@ class Settings(QObject):
         try:
             with open(str(self._settings_file), "r") as file:
                 data = json.load(file)
-                # Assume there are mitigations unless we reach else block
-                mitigations = True
-                # Mitigate issues when "instances" key is not parsed, but the old path attributes are present
-                if not data.get("instances"):
-                    logger.debug(
-                        "Instances key not found in settings.json. Performing mitigation."
-                    )
-                    steamcmd_prefix_default_instance_path = str(
-                        Path(
-                            AppInfo().app_storage_folder
-                            / INSTANCE_FOLDER_NAME
-                            / DEFAULT_INSTANCE_NAME
-                        )
-                    )
-                    # Create Default instance
-                    data["instances"] = {
-                        DEFAULT_INSTANCE_NAME: Instance(
-                            name=DEFAULT_INSTANCE_NAME,
-                            game_folder=data.get("game_folder", ""),
-                            local_folder=data.get("local_folder", ""),
-                            workshop_folder=data.get("workshop_folder", ""),
-                            config_folder=data.get("config_folder", ""),
-                            run_args=self._migrate_run_args_value(
-                                data.get("run_args", "")
-                            ),
-                            steamcmd_install_path=steamcmd_prefix_default_instance_path,
-                            steam_client_integration=False,
-                        )
-                    }
-                    steamcmd_prefix_to_mitigate = data.get("steamcmd_install_path", "")
-                    steamcmd_path_to_mitigate = str(
-                        Path(steamcmd_prefix_to_mitigate) / STEAMCMD_FOLDER_NAME
-                    )
-                    steam_path_to_mitigate = str(
-                        Path(steamcmd_prefix_to_mitigate) / STEAM_FOLDER_NAME
-                    )
-                    if steamcmd_prefix_to_mitigate and path.exists(
-                        steamcmd_prefix_to_mitigate
-                    ):
-                        logger.debug(
-                            "Configured SteamCMD install path found. Attempting to migrate it to the Default instance path..."
-                        )
-                        steamcmd_prefix_steamcmd_path = str(
-                            Path(steamcmd_prefix_default_instance_path)
-                            / STEAMCMD_FOLDER_NAME
-                        )
-                        steamcmd_prefix_steam_path = str(
-                            Path(steamcmd_prefix_default_instance_path)
-                            / STEAM_FOLDER_NAME
-                        )
-                        try:
-                            if path.exists(steamcmd_prefix_steamcmd_path):
-                                current_timestamp = int(time())
-                                rename(
-                                    steamcmd_prefix_steamcmd_path,
-                                    f"{steamcmd_prefix_steamcmd_path}_{current_timestamp}",
-                                )
-                            elif path.exists(steamcmd_prefix_steam_path):
-                                current_timestamp = int(time())
-                                rename(
-                                    steamcmd_prefix_steam_path,
-                                    f"{steamcmd_prefix_steam_path}_{current_timestamp}",
-                                )
-                            logger.info(
-                                f"Migrated SteamCMD install path from {steamcmd_prefix_to_mitigate} to {steamcmd_prefix_default_instance_path}"
-                            )
-                            copytree(
-                                steamcmd_path_to_mitigate,
-                                steamcmd_prefix_steamcmd_path,
-                                symlinks=True,
-                            )
-                            logger.info(
-                                f"Deleting old SteamCMD install path at {steamcmd_path_to_mitigate}..."
-                            )
-                            rmtree(
-                                steamcmd_path_to_mitigate,
-                                ignore_errors=False,
-                                onerror=handle_remove_read_only,
-                            )
-                            logger.info(
-                                f"Migrated SteamCMD data path from {steam_path_to_mitigate} to {steamcmd_prefix_default_instance_path}"
-                            )
-                            copytree(
-                                steam_path_to_mitigate,
-                                steamcmd_prefix_steam_path,
-                                symlinks=True,
-                            )
-                            logger.info(
-                                f"Deleting old SteamCMD data path at {steam_path_to_mitigate}..."
-                            )
-                            rmtree(
-                                steam_path_to_mitigate,
-                                ignore_errors=False,
-                                onerror=handle_remove_read_only,
-                            )
-                        except Exception as e:
-                            logger.error(
-                                f"Failed to migrate SteamCMD install path. Error: {e}"
-                            )
-                elif (
-                    not data.get("current_instance")
-                    or data["current_instance"] not in data["instances"]
-                ):
-                    logger.debug(
-                        "Current instance not found in settings.json. Performing mitigation."
-                    )
-                    data["current_instance"] = DEFAULT_INSTANCE_NAME
-
-                    new_path = str(
-                        Path(AppInfo().app_storage_folder)
-                        / "instances"
-                        / data.get("current_instance")
-                    )
-                    data["current_instance_path"] = new_path
-                elif not data.get("current_instance_path"):
-                    new_path = str(
-                        Path(AppInfo().app_storage_folder)
-                        / "instances"
-                        / data.get("current_instance")
-                    )
-                    data["current_instance_path"] = new_path
-                else:
-                    # There was nothing to mitigate, so don't save the model to the file
-                    mitigations = False
+                mitigations = self._migrate_per_instance_setup(data)
             # The settings file handle is closed at this point. The forced save
             # below must run outside the ``with`` block: on Windows, replacing a
             # file that is still open for reading fails with
@@ -601,56 +457,47 @@ class Settings(QObject):
             return arg
         return " ".join(value)
 
+    @classmethod
+    def _migrate_per_instance_setup(cls, data: dict[str, Any]) -> bool:
+        """Turn the old per-instance setup into the shared game setup.
+
+        Instances used to carry their own paths. The Default instance's
+        paths become the shared setup; other old instances are dropped
+        from settings and their folders are left on disk.
+        """
+        old = data.get("instances")
+        if not isinstance(old, dict):
+            return False
+        setup: dict[str, Any] = old.get(DEFAULT_INSTANCE_NAME) or next(
+            iter(old.values()), {}
+        )
+        known = GameSetup.__struct_fields__
+        data["game"] = {k: v for k, v in setup.items() if k in known}
+        data["instances"] = [DEFAULT_INSTANCE_NAME]
+        data["current_instance"] = DEFAULT_INSTANCE_NAME
+        data.pop("current_instance_path", None)
+        logger.info("Migrated per-instance settings to the shared game setup")
+        return True
+
     def _from_dict(self, data: dict[str, Any]) -> None:
-        special_attributes = ["instances"]
-
         for key, value in data.items():
-            if key in special_attributes:
-                continue
-            if not hasattr(self, key):
-                continue
-            setattr(self, key, value)
-
-        if "instances" in data:
-            # Convert to Instance objects
-            instances = {}
-            for instance_name, instance_data in data["instances"].items():
-                if isinstance(instance_data, Instance):
-                    instances[instance_name] = instance_data
-                elif isinstance(instance_data, dict):
-                    if "run_args" in instance_data:
-                        instance_data["run_args"] = self._migrate_run_args_value(
-                            instance_data["run_args"]
-                        )
-                    instances[instance_name] = msgspec.convert(instance_data, Instance)
-                else:
-                    logger.warning(
-                        f"Instance data for {instance_name} is not a valid type: {type(instance_data)}"
-                    )
-            self.instances = instances
+            if key == "game":
+                if "run_args" in value:
+                    value["run_args"] = self._migrate_run_args_value(value["run_args"])
+                self.game = msgspec.convert(value, GameSetup)
+            elif hasattr(self, key):
+                setattr(self, key, value)
 
     def _to_dict(self, skip_private: bool = True) -> dict[str, Any]:
-        special_attributes = ["instances"]
         skip_attributes = ["destroyed", "objectNameChanged"]
-
         data = {}
-
         for key, value in self.__dict__.items():
-            if key in special_attributes:
-                continue
             if key in skip_attributes:
                 continue
             if skip_private and key.startswith("_"):
                 continue
             data[key] = value
-
-        # Serialize instances using msgspec
-        instances_dict = {}
-        for name, instance in self.instances.items():
-            instances_dict[name] = msgspec.json.decode(
-                msgspec.json.encode(instance), type=dict
-            )
-        data["instances"] = instances_dict
+        data["game"] = msgspec.to_builtins(self.game)
         return data
 
     def _validate_steam_integration_config(self) -> bool:
@@ -670,7 +517,7 @@ class Settings(QObject):
 
         :return: True if configuration was fixed, False if no changes were made.
         """
-        instance = self.instances[self.current_instance]
+        instance = self.game
         fixed = False
 
         # Fix: steam protocol requires steam client integration

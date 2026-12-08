@@ -62,14 +62,6 @@ class EventBus(QObject):
     do_steam_verify_game_files = Signal()
     do_download_rimworld_version = Signal()
 
-    # Instances Menu bar signals
-    do_activate_current_instance = Signal(str)
-    do_backup_existing_instance = Signal(str)
-    do_clone_existing_instance = Signal(str)
-    do_create_new_instance = Signal()
-    do_delete_current_instance = Signal()
-    do_restore_instance_from_archive = Signal()
-
     # Textures Menu bar signals
     do_optimize_textures = Signal()
     do_delete_dds_textures = Signal()
@@ -77,16 +69,10 @@ class EventBus(QObject):
     # Settings signals
     settings_have_changed = Signal()
 
-    # SettingsDialog signals
-    do_upload_community_rules_db_to_github = Signal()
     do_download_community_rules_db_from_github = Signal()
-    do_upload_steam_workshop_db_to_github = Signal()
     do_download_steam_workshop_db_from_github = Signal()
-    do_upload_no_version_warning_db_to_github = Signal()
     do_download_no_version_warning_db_from_github = Signal()
-    do_upload_use_this_instead_db_to_github = Signal()
     do_download_use_this_instead_db_from_github = Signal()
-    do_upload_rimworld_versions_db_to_github = Signal()
     do_download_rimworld_versions_db_from_github = Signal()
     do_upload_log = Signal(Path)
     do_open_default_editor = Signal(Path)
@@ -104,7 +90,6 @@ class EventBus(QObject):
 
     # MainWindow signals
     do_button_animation = Signal(QPushButton)
-    do_save_button_animation_start = Signal()
     do_save_button_animation_stop = Signal()
     save_button_blinking_changed = Signal()
     do_refresh_mods_lists = Signal()
@@ -134,7 +119,6 @@ class EventBus(QObject):
     use_this_instead_clicked = Signal()
 
     # Help Menu bar signals
-    do_check_for_application_update = Signal()
 
     # Loading animation signals
     do_threaded_loading_animation = Signal(str, object, str)

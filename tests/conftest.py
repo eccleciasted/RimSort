@@ -108,8 +108,6 @@ def mock_app_info(
     stub._backups_folder = storage / "backups"
     stub._settings_backups_folder = storage / "backups" / "settings"
     stub._game_saves_backups_folder = storage / "backups" / "saves"
-    stub._application_backups_folder = storage / "backups" / "rimsort_installation"
-    stub._browser_profile_folder = storage / "browser"
     stub._setup_web_channel_script_file = base / "app" / "setup_web_channel_script.js"
 
     stub._databases_folder.mkdir(parents=True, exist_ok=True)
@@ -120,15 +118,6 @@ def mock_app_info(
     yield
 
     AppInfo._instance = original_instance
-
-
-@pytest.fixture
-def nix_launch_prefix(monkeypatch: pytest.MonkeyPatch) -> str:
-    """Simulate the Nix wrapper: RIMSORT_LAUNCH_PREFIX set on Linux."""
-    prefix = "/nix/store/x-steam-run/bin/steam-run"
-    monkeypatch.setenv("RIMSORT_LAUNCH_PREFIX", prefix)
-    monkeypatch.setattr("app.utils.generic.platform.system", lambda: "Linux")
-    return prefix
 
 
 @pytest.fixture

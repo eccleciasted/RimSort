@@ -64,10 +64,6 @@ class AdvancedTabController(BaseTabController):
         self.dialog.include_mod_notes_in_mod_name_filter_checkbox.setChecked(
             self.settings.include_mod_notes_in_mod_name_filter
         )
-        self.dialog.enable_backup_before_update_checkbox.setChecked(
-            self.settings.enable_backup_before_update
-        )
-        self.dialog.max_backups_spinbox.setValue(self.settings.max_backups)
 
         self.dialog.modlist_history_enabled_checkbox.setChecked(
             self.settings.modlist_history_enabled
@@ -85,8 +81,6 @@ class AdvancedTabController(BaseTabController):
         # Authentication
         self.dialog.rentry_auth_code.setText(self.settings.rentry_auth_code)
         self.dialog.rentry_auth_code.setCursorPosition(0)
-        self.dialog.github_username.setText(self.settings.github_username)
-        self.dialog.github_username.setCursorPosition(0)
         self.dialog.github_token.setText(self.settings.github_token)
         self.dialog.github_token.setCursorPosition(0)
 
@@ -114,10 +108,6 @@ class AdvancedTabController(BaseTabController):
         self.settings.include_mod_notes_in_mod_name_filter = (
             self.dialog.include_mod_notes_in_mod_name_filter_checkbox.isChecked()
         )
-        self.settings.enable_backup_before_update = (
-            self.dialog.enable_backup_before_update_checkbox.isChecked()
-        )
-        self.settings.max_backups = self.dialog.max_backups_spinbox.value()
 
         self.settings.modlist_history_enabled = (
             self.dialog.modlist_history_enabled_checkbox.isChecked()
@@ -138,7 +128,6 @@ class AdvancedTabController(BaseTabController):
 
         # Authentication
         self.settings.rentry_auth_code = self.dialog.rentry_auth_code.text()
-        self.settings.github_username = self.dialog.github_username.text()
         self.settings.github_token = self.dialog.github_token.text()
 
     @Slot(bool)

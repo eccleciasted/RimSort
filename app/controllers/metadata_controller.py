@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -23,7 +22,7 @@ from app.models.metadata.metadata_structure import (
     SteamDbEntry,
     SteamDbEntryBlacklist,
 )
-from app.models.settings import Instance, Settings
+from app.models.settings import Settings
 from app.services.game_layout_service import resolve_game_layout
 from app.utils.acf_utils import load_acf_from_path
 from app.utils.app_info import AppInfo
@@ -64,7 +63,6 @@ class MetadataController(QObject):
     mod_created_signal = Signal(str)
     mod_deleted_signal = Signal(str)
     mod_metadata_updated_signal = Signal(str)
-    show_warning_signal = Signal(str, str, str, str)
     metadata_refreshed = Signal()
     steam_db_updated = Signal()
 
@@ -73,13 +71,10 @@ class MetadataController(QObject):
     def __init__(
         self,
         settings: Settings,
-        get_active_instance: Callable[[], Instance],
-        metadata_db_controller: AuxMetadataController,
     ) -> None:
         super().__init__()
 
         self.settings = settings
-        self._get_active_instance = get_active_instance
 
         self.metadata_mediator = MetadataMediator(
             user_rules_path=AppInfo().user_rules_file,
@@ -95,37 +90,32 @@ class MetadataController(QObject):
         self.workshop_acf_data: dict[str, Any] = {}
         self.steamcmd_acf_data: dict[str, Any] = {}
 
-        self.metadata_db_controller = metadata_db_controller
         self.steamcmd_wrapper = SteamcmdInterface.instance()
 
         self.reset_paths()
 
     @classmethod
-    def instance(
-        cls,
-        settings: Settings | None = None,
-        get_active_instance: Callable[[], Instance] | None = None,
-        metadata_db_controller: AuxMetadataController | None = None,
-    ) -> MetadataController:
+    def instance(cls, settings: Settings | None = None) -> MetadataController:
         """Get or create the singleton instance.
 
         :param settings: Required on first call
-        :param get_active_instance: Required on first call
-        :param metadata_db_controller: Required on first call
         :return: The singleton instance
         :raises RuntimeError: If called before initialization
         """
         if cls._instance is None:
-            if (
-                settings is None
-                or get_active_instance is None
-                or metadata_db_controller is None
-            ):
+            if settings is None:
                 raise RuntimeError(
                     "MetadataController.instance() called before initialization"
                 )
-            cls._instance = cls(settings, get_active_instance, metadata_db_controller)
+            cls._instance = cls(settings)
         return cls._instance
+
+    @property
+    def metadata_db_controller(self) -> AuxMetadataController:
+        """Aux metadata DB of the current instance."""
+        return AuxMetadataController.get_or_create_cached_instance(
+            self.settings.aux_db_path
+        )
 
     @Slot()
     def refresh_metadata(self) -> None:
@@ -139,14 +129,13 @@ class MetadataController(QObject):
         )
 
         with self.metadata_db_controller.Session() as session:
-            for path, mod_data in self.metadata_mediator.mods_metadata.items():
-                try:
-                    entry = self.metadata_db_controller.get_or_create(session, path)
-                    entry.type = str(mod_data.mod_type)
-                    entry.published_file_id = mod_data.published_file_id
-                except Exception:
-                    session.rollback()
-                    logger.exception(f"Failed to update aux metadata for mod at {path}")
+            mods = self.metadata_mediator.mods_metadata
+            entries = self.metadata_db_controller.get_or_create_many(
+                session, list(mods)
+            )
+            for path, mod_data in mods.items():
+                entries[path].type = str(mod_data.mod_type)
+                entries[path].published_file_id = mod_data.published_file_id
 
             self.metadata_db_controller.update_from_acf(
                 session,
@@ -180,7 +169,7 @@ class MetadataController(QObject):
         def _get_path(path_str: str) -> Path | None:
             return Path(path_str) if path_str else None
 
-        active_instance = self._get_active_instance()
+        active_instance = self.settings.game
         active_settings = self.settings
 
         cr_path = self._resolve_db_path(
@@ -363,14 +352,6 @@ class MetadataController(QObject):
         """
         return self.metadata_mediator.mods_metadata.get(str(path))
 
-    def has_mod(self, path: str | Path) -> bool:
-        """Check if a mod exists at the given path.
-
-        :param path: Mod path (string or Path)
-        :return: True if a mod exists at the path
-        """
-        return str(path) in self.metadata_mediator.mods_metadata
-
     def resolve_about_xml_to_mod_path(self, about_xml_path: str) -> str | None:
         """Resolve an About.xml file path to its mod's path key.
 
@@ -442,32 +423,6 @@ class MetadataController(QObject):
             use_moddependencies_as_loadTheseBefore,
             use_alternative_package_ids,
         )
-
-    def get_missing_dependencies(
-        self, active_mod_paths: set[str]
-    ) -> dict[str, set[str]]:
-        """Compute missing dependencies for the given active mod paths.
-
-        :param active_mod_paths: Set of active mod paths
-        :return: Mapping from package ID to set of missing dependency package IDs
-        """
-        active_package_ids: set[str] = set()
-        for path in active_mod_paths:
-            mod = self.mods_metadata.get(path)
-            if isinstance(mod, AboutXmlMod):
-                active_package_ids.add(str(mod.package_id))
-
-        missing: dict[str, set[str]] = {}
-        for path in active_mod_paths:
-            mod = self.mods_metadata.get(path)
-            if not isinstance(mod, AboutXmlMod):
-                continue
-            pid = str(mod.package_id)
-            for dep_id in mod.overall_rules.dependencies:
-                dep_str = str(dep_id)
-                if dep_str not in active_package_ids:
-                    missing.setdefault(pid, set()).add(dep_str)
-        return missing
 
     def is_version_mismatch(self, path: str) -> bool:
         """Check if a mod has version mismatch with the current game version.
@@ -681,6 +636,8 @@ class MetadataController(QObject):
     @Slot(str, str)
     def process_creation(self, data_source: str, mod_path: str) -> None:
         """Parse a single mod and add it to metadata. Emits mod_created_signal."""
+        if mod_path in self.mods_metadata:
+            return
         if self._parse_single_mod(mod_path):
             self._invalidate_caches()
             self.mod_created_signal.emit(mod_path)
@@ -702,23 +659,6 @@ class MetadataController(QObject):
         if self._parse_single_mod(mod_path):
             self._invalidate_caches()
             self.mod_metadata_updated_signal.emit(mod_path)
-
-    def delete_mod(self, *path: Path) -> None:
-        """Delete one or more mods from metadata and aux DB by path.
-
-        Does not remove mod files from disk. Emits ``mod_deleted_signal``
-        for each removed path.
-
-        :param path: One or more mod paths to remove
-        """
-        with self.metadata_db_controller.Session() as session:
-            self.metadata_db_controller.delete(session, *path)
-
-        for p in path:
-            self.metadata_mediator.mods_metadata.pop(str(p), None)
-            self.mod_deleted_signal.emit(str(p))
-
-        self._invalidate_caches()
 
     def notify_files_deleted(self, mod_path: str) -> None:
         """Clean up metadata after a mod's files have been deleted externally.

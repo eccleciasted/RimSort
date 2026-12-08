@@ -35,17 +35,7 @@ from app.utils.constants import DEFAULT_MISSING_PACKAGEID, RIMWORLD_DLC_METADATA
 # locations are initialized correctly in bundled builds. See
 # app/utils/pygit2_loader.py and https://github.com/RimSort/RimSort/issues/2234.
 from app.utils.pygit2_loader import pygit2
-from app.utils.xml import json_to_xml_write, xml_path_to_json
-
-
-class MalformedDataException(Exception):
-    """
-    Exception raised when the data given is detected to be malformed.
-    """
-
-    def __init__(self, message: str):
-        super().__init__(message)
-        self.message = f"Malformed data: {message}"
+from app.utils.xml import xml_path_to_json
 
 
 def value_extractor(
@@ -121,23 +111,6 @@ def read_mods_config(path: Path) -> ModsConfig | None:
     except Exception as e:
         logger.error(f"Failed to read mods config: {e}")
         return None
-
-
-def write_mods_config(path: Path, mods_config: ModsConfig) -> bool:
-    """
-    Write the mods config to the given path.
-
-    :param path: The path to write the mods config to.
-    :param mods_config: The ModsConfig object.
-    """
-    try:
-        json_to_xml_write(
-            {"ModsConfigData": mods_config.to_dict()}, str(path), raise_errs=True
-        )
-        return True
-    except Exception as e:
-        logger.error(f"Failed to write mods config: {e}")
-        return False
 
 
 def match_version(
@@ -1034,28 +1007,6 @@ def read_rules_db(
         return None
 
 
-def write_rules_db(path: Path, external_rules: ExternalRulesSchema) -> None:
-    """Writes the ExternalRulesSchema to a file. Raises an IOError/OSError if the file cannot be written.
-
-    :param path:
-    :type path: Path
-    :param external_rules: _description_
-    :type external_rules: ExternalRulesSchema
-    :return: _description_
-    :rtype: bool
-    :raises: IOError, OSError
-    """
-    logger.info(f"Writing Rules DB to: {path}")
-    try:
-        with open(path, "wb") as f:
-            json_string = msgspec.json.encode(external_rules)
-            f.write(json_string)
-            logger.info("Rules DB written successfully")
-    except OSError as e:
-        logger.error(f"Error writing Rules DB: {e}")
-        raise
-
-
 def read_steam_db(path: Path) -> SteamDbSchema | None:
     """Reads the SteamDbSchema from the json file at the given path.
 
@@ -1087,25 +1038,3 @@ def read_steam_db(path: Path) -> SteamDbSchema | None:
     else:  # Assume db_data_missing
         logger.warning("SteamDB not found at specified path.")
         return None
-
-
-def write_steam_db(path: Path, steam_db: SteamDbSchema) -> None:
-    """Writes the SteamDbSchema to a file. Raises an IOError/OSError if the file cannot be written.
-
-    :param path:
-    :type path: Path
-    :param steam_db: _description_
-    :type steam_db: SteamDbSchema
-    :return: _description_
-    :rtype: bool
-    :raises: IOError, OSError
-    """
-    logger.info(f"Writing SteamDB to: {path}")
-    try:
-        with open(path, "wb") as f:
-            json_string = msgspec.json.encode(steam_db)
-            f.write(json_string)
-            logger.info("SteamDB written successfully")
-    except OSError as e:
-        logger.error(f"Error writing SteamDB: {e}")
-        raise

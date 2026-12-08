@@ -710,16 +710,6 @@ QDialog#missingDependenciesDialog {
     color: #ffffff;
 }
 
-/* Missing dependencies description */
-QLabel#missingDepsDescription {
-    color: #ffe4c4; /* Subtext */
-    font-size: 12px;
-    padding: 8px 14px;
-    border: none;
-    background: transparent;
-    line-height: 1.3;
-}
-
 /* Missing dependencies scroll content */
 QWidget#missingDepsContent {
     background-color: #4a3a3a; /* Secondary Background */

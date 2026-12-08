@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Any, Literal, cast, overload
+from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
 from loguru import logger
 from PySide6.QtCore import (
@@ -18,7 +18,6 @@ from PySide6.QtCore import (
     QObject,
     QProcess,
     Qt,
-    QUrl,
     Signal,
     Slot,
 )
@@ -42,7 +41,7 @@ from app.controllers.sort_controller import Sorter
 from app.controllers.todds_controller import ToddsController
 from app.models.animations import LoadingAnimation
 from app.models.divider import is_divider_uuid
-from app.models.instance import Instance
+from app.models.game_setup import GameSetup
 from app.models.metadata.metadata_structure import AboutXmlMod, ModType
 from app.models.settings import Settings
 from app.services.dependency_resolver import build_dependencies_dialog_context
@@ -69,7 +68,6 @@ from app.utils.generic import (
     copy_to_clipboard_safely,
     launch_game_process,
     launch_process,
-    open_url_browser,
     platform_specific_open,
     upload_log_to_privatebin,
     validate_game_executable,
@@ -79,7 +77,6 @@ from app.utils.rentry.wrapper import RentryImport
 from app.utils.schema import ModsConfigStatus, read_rimworld_mod_list
 from app.utils.startup_impact import invalidate_startup_impact_cache
 from app.utils.steam.availability import check_steam_available
-from app.utils.steam.steambrowser.browser import SteamBrowser
 from app.utils.steam.steamcmd.wrapper import SteamcmdInterface
 from app.utils.steam.steamworks.wrapper import (
     SteamworksGameLaunch,
@@ -94,7 +91,6 @@ from app.utils.steam.workshop_utils import (
     query_workshop_update_data,
 )
 from app.utils.system_info import SystemInfo
-from app.utils.update_utils import UpdateManager
 from app.utils.zip_extractor import (
     BadZipFile,
     ZipExtractThread,
@@ -118,6 +114,9 @@ from app.windows.rule_editor_panel import RuleEditor
 from app.windows.runner_panel import RunnerPanel
 from app.windows.use_this_instead_panel import UseThisInsteadPanel
 from app.windows.workshop_mod_updater_panel import WorkshopModUpdaterPanel
+
+if TYPE_CHECKING:
+    from app.utils.steam.steambrowser.browser import SteamBrowser
 
 
 @dataclass(frozen=True)
@@ -219,7 +218,6 @@ class MainContent(QObject):
 
     def _connect_signals(self) -> None:
         EventBus().settings_have_changed.connect(self._on_settings_have_changed)
-        EventBus().do_check_for_application_update.connect(self._do_check_for_update)
         EventBus().do_open_mod_list.connect(self._do_import_list_file_xml)
         EventBus().do_append_mod_list.connect(self._do_append_list_file_xml)
         EventBus().do_import_mod_list_from_rentry.connect(self._do_import_list_rentry)
@@ -322,10 +320,10 @@ class MainContent(QObject):
         )
         self.metadata_controller.metadata_refreshed.connect(self._on_metadata_refreshed)
         self.mods_panel.active_mods_list.key_press_signal.connect(
-            self.__handle_active_mod_key_press
+            partial(self._handle_mod_key_press, from_active=True)
         )
         self.mods_panel.inactive_mods_list.key_press_signal.connect(
-            self.__handle_inactive_mod_key_press
+            partial(self._handle_mod_key_press, from_active=False)
         )
         self.mods_panel.active_mods_list.mod_info_signal.connect(self.__mod_list_slot)
         self.mods_panel.inactive_mods_list.mod_info_signal.connect(self.__mod_list_slot)
@@ -416,7 +414,7 @@ class MainContent(QObject):
         self.metadata_controller.refresh_metadata()
 
     @staticmethod
-    def _instance_essential_paths_ready(instance: Instance) -> bool:
+    def _instance_essential_paths_ready(instance: GameSetup) -> bool:
         """Check that game, config and local mods paths are set and exist."""
         return bool(
             instance.game_folder
@@ -451,7 +449,7 @@ class MainContent(QObject):
             logger.error("Cannot autodetect paths on an unknown operating system")
             return False
 
-        instance = self.settings.instances[self.settings.current_instance]
+        instance = self.settings.game
         candidate_paths = {
             "game_folder": game_folder,
             "config_folder": config_folder,
@@ -483,16 +481,13 @@ class MainContent(QObject):
         not throw a fatal error trying to load mods until the
         user has had a chance to set paths.
         """
-        current_instance = self.settings.current_instance
-        game_folder_path = self.settings.instances[current_instance].game_folder
-        config_folder_path = self.settings.instances[current_instance].config_folder
-        local_mods_folder_path = self.settings.instances[current_instance].local_folder
+        game_folder_path = self.settings.game.game_folder
+        config_folder_path = self.settings.game.config_folder
+        local_mods_folder_path = self.settings.game.local_folder
         logger.info(f"Game folder: {game_folder_path}")
         logger.info(f"Config folder: {config_folder_path}")
         logger.info(f"Local mods folder: {local_mods_folder_path}")
-        if self._instance_essential_paths_ready(
-            self.settings.instances[current_instance]
-        ):
+        if self._instance_essential_paths_ready(self.settings.game):
             logger.info("Essential paths set!")
             return True
 
@@ -504,9 +499,7 @@ class MainContent(QObject):
         # (prompt=False) and are not affected by this.
         if prompt:
             self._autodetect_missing_essential_paths()
-            if self._instance_essential_paths_ready(
-                self.settings.instances[current_instance]
-            ):
+            if self._instance_essential_paths_ready(self.settings.game):
                 logger.info("Essential paths were completed by silent autodetection")
                 return True
 
@@ -542,123 +535,45 @@ class MainContent(QObject):
             return int((top.row() + bottom.row() + 1) / 2)
         return 0
 
-    def __handle_active_mod_key_press(self, key: str) -> None:
-        """
-                If the Left Arrow key is pressed while the user is focused on the
-                Active Mods List, the focus is shifted to the Inactive Mods List.
-        # jscpd:ignore-start
-                If no Inactive Mod was previously selected, the middle (relative)
-                one is selected. `__mod_list_slot` is also called to update the
-                Mod Info Panel.
-
-                If the Return or Space button is pressed the selected mods in the
-                current list are deleted from the current list and inserted
-                into the other list.
-        """
-        aml = self.mods_panel.active_mods_list
-        iml = self.mods_panel.inactive_mods_list
-        if key == "Left":
-            # jscpd:ignore-end
-            iml.setFocus()
-            if not iml.selectedIndexes():
-                iml.setCurrentRow(self.___get_relative_middle(iml))
-            selected_items = iml.selectedItems()
-            if not selected_items:
-                return
-            # jscpd:ignore-start
-            item = selected_items[0]
-            data = item.data(Qt.ItemDataRole.UserRole)
-            uuid = data["path"]
-            self.__mod_list_slot(uuid, cast(CustomListWidgetItem, item))
-
-        elif key == "Return" or key == "Space" or key == "DoubleClick":
-            # TODO: graphical bug where if you hold down the key, items are
-            # inserted too quickly and become empty items
-
+    def _handle_mod_key_press(self, key: str, from_active: bool) -> None:
+        """Arrow keys move focus to the other list; Return/Space/double-click
+        move the selected mods to it."""
+        panel = self.mods_panel
+        src, dst = (
+            (panel.active_mods_list, panel.inactive_mods_list)
+            if from_active
+            else (panel.inactive_mods_list, panel.active_mods_list)
+        )
+        if key == ("Left" if from_active else "Right"):
+            dst.setFocus()
+            if not dst.selectedIndexes():
+                dst.setCurrentRow(self.___get_relative_middle(dst))
+            selected = dst.selectedItems()
+            if selected:
+                focused = cast(CustomListWidgetItem, selected[0])
+                self.__mod_list_slot(
+                    focused.data(Qt.ItemDataRole.UserRole)["path"], focused
+                )
+        elif key in ("Return", "Space", "DoubleClick"):
             items_to_move = [
-                # jscpd:ignore-end
                 i
-                for i in aml.selectedItems().copy()
+                for i in src.selectedItems()
                 if not getattr(i.data(Qt.ItemDataRole.UserRole), "is_divider", False)
             ]
-            if items_to_move:
-                first_selected = min(aml.row(i) for i in items_to_move)
-
-                # Remove items from current list
-                for item in items_to_move:
-                    data = item.data(Qt.ItemDataRole.UserRole)
-                    uuid = data["path"]
-                    aml.paths.remove(uuid)
-                    aml.takeItem(aml.row(item))
-                if aml.count():
-                    if aml.count() == first_selected:
-                        aml.setCurrentRow(aml.count() - 1)
-                    else:
-                        aml.setCurrentRow(first_selected)
-
-                # Insert items into other list
-                if not iml.selectedIndexes():
-                    count = self.___get_relative_middle(iml)
-                else:
-                    count = iml.row(iml.selectedItems()[-1]) + 1
-                for item in items_to_move:
-                    iml.insertItem(count, item)
-                    count += 1
-        # List error/warnings are automatically recalculated when a mod is inserted/removed from a list
-
-    def __handle_inactive_mod_key_press(self, key: str) -> None:
-        """
-        If the Right Arrow key is pressed while the user is focused on the
-        Inactive Mods List, the focus is shifted to the Active Mods List.
-        If no Active Mod was previously selected, the middle (relative)
-        one is selected. `__mod_list_slot` is also called to update the
-        Mod Info Panel.
-
-        If the Return or Space button is pressed the selected mods in the
-        current list are deleted from the current list and inserted
-        into the other list.
-        """
-
-        aml = self.mods_panel.active_mods_list
-        iml = self.mods_panel.inactive_mods_list
-        if key == "Right":
-            aml.setFocus()
-            if not aml.selectedIndexes():
-                aml.setCurrentRow(self.___get_relative_middle(aml))
-            item = aml.selectedItems()[0]
-            data = item.data(Qt.ItemDataRole.UserRole)
-            uuid = data["path"]
-            self.__mod_list_slot(uuid, cast(CustomListWidgetItem, item))
-
-        elif key == "Return" or key == "Space" or key == "DoubleClick":
-            # TODO: graphical bug where if you hold down the key, items are
-            # inserted too quickly and become empty items
-
-            items_to_move = iml.selectedItems().copy()
-            if items_to_move:
-                first_selected = min(iml.row(i) for i in items_to_move)
-
-                # Remove items from current list
-                for item in items_to_move:
-                    data = item.data(Qt.ItemDataRole.UserRole)
-                    uuid = data["path"]
-                    iml.paths.remove(uuid)
-                    iml.takeItem(iml.row(item))
-                if iml.count():
-                    if iml.count() == first_selected:
-                        iml.setCurrentRow(iml.count() - 1)
-                    else:
-                        iml.setCurrentRow(first_selected)
-
-                # Insert items into other list
-                if not aml.selectedIndexes():
-                    count = self.___get_relative_middle(aml)
-                else:
-                    count = aml.row(aml.selectedItems()[-1]) + 1
-                for item in items_to_move:
-                    aml.insertItem(count, item)
-                    count += 1
-        # List error/warnings are automatically recalculated when a mod is inserted/removed from a list
+            if not items_to_move:
+                return
+            first_selected = min(src.row(i) for i in items_to_move)
+            for item in items_to_move:
+                src.paths.remove(item.data(Qt.ItemDataRole.UserRole)["path"])
+                src.takeItem(src.row(item))
+            if src.count():
+                src.setCurrentRow(min(first_selected, src.count() - 1))
+            if dst.selectedIndexes():
+                row = dst.row(dst.selectedItems()[-1]) + 1
+            else:
+                row = self.___get_relative_middle(dst)
+            for offset, item in enumerate(items_to_move):
+                dst.insertItem(row + offset, item)
 
     def _insert_data_into_lists(
         self, active_mods_uuids: list[str], inactive_mods_uuids: list[str]
@@ -855,8 +770,7 @@ class MainContent(QObject):
         logger.info("Repopulating mod lists")
         self.clear_restore_snapshot()
         instance_name = self.settings.current_instance
-        instance = self.settings.instances[instance_name]
-        config_path = Path(instance.config_folder) / "ModsConfig.xml"
+        config_path = Path(self.settings.game.config_folder) / "ModsConfig.xml"
         config_status, package_ids = read_mods_config_for_display(config_path)
         if instance_name != self.settings.current_instance:
             return
@@ -872,39 +786,6 @@ class MainContent(QObject):
         self._insert_data_into_lists(active_mods_uuids, inactive_mods_uuids)
         if config_status is ModsConfigStatus.VALID:
             self._remember_restore_snapshot(instance_name, active_mods_uuids)
-
-    def _do_check_for_update(self) -> None:
-        """
-        Check for RimSort updates using UpdateManager.
-        """
-        update_manager = UpdateManager(self.settings, self, self.mod_info_panel)
-        update_manager.do_check_for_update()
-
-    def __do_get_github_release_info(self) -> dict[str, Any]:
-        # Parse latest release
-        url = "https://api.github.com/repos/RimSort/RimSort/releases/latest"
-        logger.debug(f"Requesting GitHub release info from: {url}")
-
-        raw = http.get(url, timeout=10)
-
-        # Check for HTTP errors
-        if raw.status_code != 200:
-            logger.warning(f"GitHub API returned status code {raw.status_code}")
-            if raw.status_code == 403:
-                logger.warning("Possible rate limiting by GitHub API")
-            raise Exception(  # noqa: TRY002
-                f"GitHub API returned status code {raw.status_code}: {raw.text}"
-            )
-
-        # Try to parse JSON response
-        try:
-            response_json = raw.json()
-            logger.debug("Successfully parsed GitHub API response")
-            return response_json
-        except Exception as e:
-            logger.error(f"Failed to parse GitHub API response: {e}")
-            logger.debug(f"Raw response: {raw.text}")
-            raise
 
     # INFO PANEL ANIMATIONS
 
@@ -1255,8 +1136,6 @@ class MainContent(QObject):
         )
         logger.info(f"Selected path: {file_path}")
         if file_path:
-            self.mods_panel.reset_all_filters_and_search("Active")
-            self.mods_panel.reset_all_filters_and_search("Inactive")
             logger.info(f"Trying to import mods list from XML: {file_path}")
             try:
                 parsed = parse_mod_list_file(file_path)
@@ -1274,9 +1153,10 @@ class MainContent(QObject):
     def _apply_imported_package_ids(self, package_ids: list[str]) -> None:
         """Load a plain list of package IDs into the active/inactive lists.
 
-        Shared by file import and mod list history restore. Only updates the
-        in-memory lists; the user still has to press Save to persist.
+        Only updates the in-memory lists; the user still has to press Save.
         """
+        self.mods_panel.reset_all_filters_and_search("Active")
+        self.mods_panel.reset_all_filters_and_search("Inactive")
         (
             active_mods_uuids,
             inactive_mods_uuids,
@@ -1400,159 +1280,53 @@ class MainContent(QObject):
         self._apply_imported_package_ids(package_ids)
 
     def _do_import_list_rentry(self) -> None:
-        """
-        Import a mod list from a Rentry.co link.
-
-        This method:
-        - Clears search and filter states on the mod lists.
-        - Prompts the user to enter a Rentry.co link and fetches package IDs and publishedfileids.
-        - Filters out publishedfileids that are already present locally.
-        - If there are any missing mods, user will be asked to choose download method.
-        - Use publishfieldid to download mods using Steamworks API or SteamCMD based on user selection.
-        - Generates UUIDs based on existing mods, calculates duplicates, and missing mods.
-        - Imports mods from package IDs if no downloads are needed.
-        - Inserts active and inactive mods into the mod lists using package IDs.
-        - If Prompts the user about duplicate or missing mods.
-        """
-        # Create an instance of RentryImport
         rentry_import = RentryImport(self.settings)
-        # Exit if user cancels or no package IDs
         if not rentry_import.package_ids:
-            logger.debug("USER ACTION: pressed cancel or no package IDs, passing")
             return
-        # Clear Active and Inactive search and data source filter
-        self.mods_panel.reset_all_filters_and_search("Active")
-        self.mods_panel.reset_all_filters_and_search("Inactive")
-
-        if rentry_import.publishedfileids:
-            # Get set of publishedfileids already present locally
-            existing_publishedfileids = {
-                mod_data.published_file_id
-                for mod_data in self.metadata_controller.mods_metadata.values()
-                if mod_data.published_file_id is not None
-            }
-            # Filter out publishedfileids that already exist locally
-            filtered_publishedfileids = list(
-                {
-                    pfid
-                    for pfid in rentry_import.publishedfileids
-                    if pfid not in existing_publishedfileids
-                }
+        existing = {
+            mod.published_file_id
+            for mod in self.metadata_controller.mods_metadata.values()
+            if mod.published_file_id is not None
+        }
+        missing = list(set(rentry_import.publishedfileids) - existing)
+        if missing:
+            answer = dialogue.show_dialogue_conditional(
+                title=self.tr("Download Rentry Mods"),
+                text=self.tr("Please select a download method."),
+                information=self.tr(
+                    "Select which method you want to use to download missing Rentry mods."
+                ),
+                button_text_override=["Steam", "SteamCMD"],
             )
-
-            def notify_user() -> None:
-                """Notify user to redo Rentry Import after downloads complete."""
-                dialogue.show_information(
-                    title=self.tr("Important"),
-                    text=self.tr(
-                        "You will need to redo Rentry import again after downloads complete.<br><br>"
-                        "If there missing mods after download completes, they will be shown inside the missing mods panel.<br><br>"
-                        "If RimSort is still not able to download some mods, "
-                        "It's due to the mod data not being available in both Rentry link and steam database."
-                    ),
-                )
-
-            def dowmload_using_steamcmd() -> None:
-                logger.info("Checking if SteamCMD is set up")
-                steamcmd_wrapper = self.steamcmd_wrapper
-
-                if not steamcmd_wrapper.setup:
-                    # Setup SteamCMD if not already set up
-                    self._do_setup_steamcmd()
-                    if steamcmd_wrapper.setup:
-                        logger.info("Using SteamCMD to download mods")
-                        self._do_download_mods_with_steamcmd(filtered_publishedfileids)
-                        # Notify user to redo Rentry Import
-                        notify_user()
-                else:
-                    # SteamCMD is already set up, proceed with download
-                    self._do_download_mods_with_steamcmd(filtered_publishedfileids)
-                    # Notify user to redo Rentry Import
-                    notify_user()
-
-            def dowmload_using_steam() -> None:
-                current_instance = self.settings.current_instance
-                steam_client_integration = self.settings.instances[
-                    current_instance
-                ].steam_client_integration
-
-                if steam_client_integration:
-                    logger.info("Using Steamworks API to download mods")
-                    self._do_steamworks_api_call_animated(
-                        [
-                            "subscribe",
-                            [
-                                str(int(str_pfid))
-                                for str_pfid in filtered_publishedfileids
-                            ],
-                        ]
-                    )
-                    # Notify user to redo Rentry Import
-                    notify_user()
-                    # do not process and wait for download to finish
-                    return
-                else:
-                    # Steam Client Integration is not set up, proceed with download
+            if answer == "Steam":
+                if not self.settings.game.steam_client_integration:
                     dialogue.show_warning(
                         title=self.tr("Steam client integration not set up"),
                         text=self.tr(
                             "Steam client integration is not set up. Please set it up to download mods using Steam"
                         ),
                     )
-
-            if filtered_publishedfileids:
-                logger.info(
-                    f"Trying to download {len(filtered_publishedfileids)} mods using publishedfileid: {filtered_publishedfileids}"
-                )
-                # Ask user how to download mods
-                answer = dialogue.show_dialogue_conditional(
-                    title=self.tr("Download Rentry Mods"),
-                    text=self.tr("Please select a download method."),
-                    information=self.tr(
-                        "Select which method you want to use to download missing Rentry mods."
-                    ),
-                    button_text_override=[
-                        "Steam",
-                        "SteamCMD",
-                    ],
-                )
-                if answer == "Steam":
-                    # Download mods using Steamworks API
-                    dowmload_using_steam()
-                    # do not process and wait for download to finish
                     return
-                if answer == "SteamCMD":
-                    # Download mods using SteamCMD
-                    dowmload_using_steamcmd()
-                    # do not process and wait for download to finish
+                self._do_steamworks_api_call_animated(["subscribe", missing])
+            elif answer == "SteamCMD":
+                if not self.steamcmd_wrapper.setup:
+                    self._do_setup_steamcmd()
+                if not self.steamcmd_wrapper.setup:
                     return
-                if answer == "Cancel":
-                    return
-
-        # Log the attempt to import mods list from Rentry.co
-        logger.info(
-            f"Trying to import {len(rentry_import.package_ids)} mods from Rentry.co list"
-        )
-
-        # Generate uuids based on existing mods, calculate duplicates, and missing mods
-        (
-            active_mods_uuids,
-            inactive_mods_uuids,
-            self.duplicate_mods,
-            self.missing_mods,
-        ) = self.metadata_controller.get_mods_from_list(
-            mod_list=rentry_import.package_ids
-        )
-
-        # Insert data into lists
-        self._insert_data_into_lists(active_mods_uuids, inactive_mods_uuids)
-        logger.info("Got new mods according to imported Rentry.co")
-
-        # check if we have duplicate mods, prompt user
-        self.__duplicate_mods_prompt()
-
-        # check if we have missing mods, prompt user
-        self.__missing_mods_prompt()
+                self._do_download_mods_with_steamcmd(missing)
+            else:
+                return
+            dialogue.show_information(
+                title=self.tr("Important"),
+                text=self.tr(
+                    "You will need to redo Rentry import again after downloads complete.<br><br>"
+                    "If there missing mods after download completes, they will be shown inside the missing mods panel.<br><br>"
+                    "If RimSort is still not able to download some mods, "
+                    "It's due to the mod data not being available in both Rentry link and steam database."
+                ),
+            )
+            return
+        self._apply_imported_package_ids(rentry_import.package_ids)
 
     def _do_import_list_workshop_collection(self) -> None:
         # Check internet connection before attempting task
@@ -1567,34 +1341,7 @@ class MainContent(QObject):
         if not collection_import.package_ids:
             logger.debug("USER ACTION: pressed cancel or no package IDs, passing")
             return
-        # Clear Active and Inactive search and data source filter
-        self.mods_panel.reset_all_filters_and_search("Active")
-        self.mods_panel.reset_all_filters_and_search("Inactive")
-
-        # Log the attempt to import mods list from Workshop collection
-        logger.info(
-            f"Trying to import {len(collection_import.package_ids)} mods from Workshop collection list"
-        )
-
-        # Generate uuids based on existing mods, calculate duplicates, and missing mods
-        (
-            active_mods_uuids,
-            inactive_mods_uuids,
-            self.duplicate_mods,
-            self.missing_mods,
-        ) = self.metadata_controller.get_mods_from_list(
-            mod_list=collection_import.package_ids
-        )
-
-        # Insert data into lists
-        self._insert_data_into_lists(active_mods_uuids, inactive_mods_uuids)
-        logger.info("Got new mods according to imported Workshop collection")
-
-        # check if we have duplicate mods, prompt user
-        self.__duplicate_mods_prompt()
-
-        # check if we have missing mods, prompt user
-        self.__missing_mods_prompt()
+        self._apply_imported_package_ids(collection_import.package_ids)
 
     def _do_export_list_clipboard(self) -> None:
         """
@@ -1704,12 +1451,7 @@ class MainContent(QObject):
         """
         logger.info("Opening file dialog to select RimWorld save (.rws)")
         # Default to the instance's Saves directory (sibling of Config)
-        saves_dir = str(
-            Path(
-                self.settings.instances[self.settings.current_instance].config_folder
-            ).parent
-            / "Saves"
-        )
+        saves_dir = str(Path(self.settings.game.config_folder).parent / "Saves")
         file_path = dialogue.show_dialogue_file(
             mode="open",
             caption=self.tr("Import from RimWorld Save File"),
@@ -1721,28 +1463,7 @@ class MainContent(QObject):
             logger.debug("USER ACTION: pressed cancel, passing")
             return
 
-        # Clear searches and data source filters just like XML import
-        self.mods_panel.reset_all_filters_and_search("Active")
-        self.mods_panel.reset_all_filters_and_search("Inactive")
-
-        logger.info(f"Trying to import mods list from save file: {file_path}")
-        (
-            active_mods_uuids,
-            inactive_mods_uuids,
-            self.duplicate_mods,
-            self.missing_mods,
-        ) = self.metadata_controller.get_mods_from_list(
-            mod_list=read_rimworld_mod_list(file_path)
-        )
-        logger.info("Got new mods according to imported save file")
-
-        self._insert_data_into_lists(active_mods_uuids, inactive_mods_uuids)
-
-        # check if we have duplicate mods, prompt user
-        self.__duplicate_mods_prompt()
-
-        # check if we have missing mods, prompt user
-        self.__missing_mods_prompt()
+        self._apply_imported_package_ids(read_rimworld_mod_list(file_path))
 
     def _do_open_app_directory(self) -> None:
         app_directory = os.getcwd()
@@ -1794,9 +1515,8 @@ class MainContent(QObject):
         self._open_directory("Steam mods", "workshop_folder")
 
     def _open_directory(self, directory_name: str, attribute: str) -> None:
-        current_instance = self.settings.current_instance
         directory = getattr(
-            self.settings.instances[current_instance],
+            self.settings.game,
             attribute,
             None,
         )
@@ -1888,7 +1608,7 @@ class MainContent(QObject):
             )
 
     def _confirm_official_content_save(self) -> bool:
-        instance = self.settings.instances[self.settings.current_instance]
+        instance = self.settings.game
         if not instance.game_folder or not instance.config_folder:
             dialogue.show_warning(
                 title=self.tr("Game or config location is not set"),
@@ -2258,13 +1978,15 @@ class MainContent(QObject):
                 pass
             self._workshop_restore_target = restore_target
             assert self.steam_browser.web_view is not None
-            self.steam_browser.web_view.load(QUrl(startpage))
+            self.steam_browser.web_view.load(startpage)
             self.steam_browser.show()
             self.steam_browser.raise_()
             self.steam_browser.activateWindow()
             if self._workshop_restore_target is not None:
                 self.steam_browser.destroyed.connect(self._on_steam_browser_restore)
             return
+
+        from app.utils.steam.steambrowser.browser import SteamBrowser
 
         self.steam_browser = SteamBrowser(
             startpage,
@@ -2370,9 +2092,7 @@ class MainContent(QObject):
     def do_steam_verify_game_files(self) -> None:
         """Verify RimWorld game files through Steam."""
         # Retrieve settings for the current RimWorld instance
-        steam_client_integration_enabled = self.settings.instances[
-            self.settings.current_instance
-        ].steam_client_integration
+        steam_client_integration_enabled = self.settings.game.steam_client_integration
 
         # Check if Steam Client Integration is enabled
         if not steam_client_integration_enabled:
@@ -2413,9 +2133,7 @@ class MainContent(QObject):
                 + self.steamcmd_runner.process.program(),
             )
             return
-        local_mods_path = self.settings.instances[
-            self.settings.current_instance
-        ].local_folder
+        local_mods_path = self.settings.game.local_folder
         if local_mods_path and os.path.exists(local_mods_path):
             self.steamcmd_runner = RunnerPanel()
             self.window_manager.register_attr(self, "steamcmd_runner")
@@ -2463,6 +2181,8 @@ class MainContent(QObject):
         self._pending_downloader_snapshot.pop(publishedfileid, None)
         if self.steam_browser is not None:
             self.steam_browser.remove_mod_if_queued(publishedfileid)
+        config_folder = self.settings.game.config_folder
+        self.steamcmd_wrapper.install_scenario(publishedfileid, Path(config_folder))
 
     def _do_download_mods_with_steamcmd(self, publishedfileids: list[str]) -> None:
         # Copy defensively: this can be the same list object as
@@ -2530,9 +2250,7 @@ class MainContent(QObject):
             self.steamcmd_wrapper.download_mods(
                 publishedfileids=publishedfileids,
                 runner=self.steamcmd_runner,
-                clear_cache=self.settings.instances[
-                    self.settings.current_instance
-                ].steamcmd_auto_clear_depot_cache,
+                clear_cache=self.settings.game.steamcmd_auto_clear_depot_cache,
             )
         else:
             dialogue.show_warning(
@@ -2542,47 +2260,6 @@ class MainContent(QObject):
                     'Please setup an existing SteamCMD prefix, or setup a new prefix with "Setup SteamCMD".'
                 ),
             )
-
-    def _handle_steamworks_resubscribe(self, instruction: list[Any]) -> None:
-        """
-        Handle mod revalidation by forcing Steam to validate and redownload mods.
-
-        This bypasses the Steamworks API because the native resubscribe process is broken.
-        Instead, we use the Steam URI protocol to trigger validation directly.
-        This approach is more efficient than the Steamworks API implementation, which
-        would unsubscribe then subscribe again.
-
-        :param instruction: List where instruction[0] = "resubscribe" and
-                           instruction[1] = list of PublishedFileIds (int)
-        """
-        logger.info(f"Validating mods with instruction: {instruction}")
-        # Steam URI protocol: steam://validate/{APP_ID}/{PublishedFileIds}
-        # APP_ID 294100 is RimWorld
-        platform_specific_open(f"steam://validate/294100/{instruction[1]}")
-
-    def _do_steamworks_api_call(self, instruction: list[Any]) -> bool:
-        """
-        Create & launch Steamworks API process to handle instructions received from connected signals
-
-        FOR subscription_actions[]...
-        :param instruction: a list where:
-            instruction[0] is a string that corresponds with the following supported_actions[]
-            instruction[1] is an int that corresponds with a subscribed Steam mod's PublishedFileId
-                        OR is a list of int that corresponds with multiple subscribed Steam mod's PublishedFileId
-        FOR "launch_game_process"...
-        :param instruction: a list where:
-            instruction[0] is a string that corresponds with the following supported_actions[]
-            instruction[1] is a list containing [game_folder_path: str, args: list] respectively
-        :return: True if the instruction was actually dispatched to Steamworks,
-            False if it was skipped (Steam unavailable, already busy, unsupported
-            instruction, etc.) - callers use this to know whether it's safe to
-            treat the instruction's mods as handled.
-        """
-        if instruction[0] == "launch_game_process" and not self._confirm_direct_launch(
-            Path(instruction[1][0])
-        ):
-            return False
-        return self._dispatch_steamworks_api_call(instruction)
 
     def _dispatch_steamworks_api_call(self, instruction: list[Any]) -> bool:
         """Dispatch a preflighted instruction without constructing GUI dialogs."""
@@ -2859,9 +2536,7 @@ class MainContent(QObject):
             )
             return
 
-        base_path = str(
-            self.settings.instances[self.settings.current_instance].local_folder
-        )
+        base_path = str(self.settings.game.local_folder)
 
         try:
             self._do_extract_zip_to_path(base_path, file_path, delete)
@@ -3009,20 +2684,6 @@ class MainContent(QObject):
             self.mod_info_panel.info_panel_frame.show()
             self.disable_enable_widgets_signal.emit(True)
 
-    def _do_notify_no_git(self) -> None:
-        answer = dialogue.show_dialogue_conditional(  # We import last so we can use gui + utils
-            title=self.tr("git not found"),
-            text=self.tr("git executable was not found in $PATH!"),
-            information=(
-                self.tr(
-                    "Git integration will not work without Git installed! Do you want to open download page for Git?<br><br>"
-                    "If you just installed Git, please restart RimSort for the PATH changes to take effect."
-                )
-            ),
-        )
-        if answer == QMessageBox.StandardButton.Yes:
-            open_url_browser("https://git-scm.com/downloads")
-
     def _do_open_rule_editor(
         self, compact: bool, initial_mode: str, packageid: str | None = None
     ) -> None:
@@ -3045,70 +2706,6 @@ class MainContent(QObject):
         self.ignore_json_editor.setWindowModality(Qt.WindowModality.ApplicationModal)
         self.ignore_json_editor.show()
 
-    def _do_configure_steam_db_file_path(self) -> None:
-        # Input file
-        logger.info("Opening file dialog to specify Steam DB")
-        input_path = dialogue.show_dialogue_file(
-            mode="open",
-            caption="Choose Steam Workshop Database",
-            _dir=str(AppInfo().app_storage_folder),
-            _filter="JSON (*.json)",
-        )
-        logger.info(f"Selected path: {input_path}")
-        if input_path and os.path.exists(input_path):
-            self.settings.external_steam_metadata_file_path = input_path
-            self.settings.save()
-        else:
-            logger.debug("USER ACTION: cancelled selection!")
-            return
-
-    def _do_configure_community_rules_db_file_path(self) -> None:
-        # Input file
-        logger.info("Opening file dialog to specify Community Rules DB")
-        input_path = dialogue.show_dialogue_file(
-            mode="open",
-            caption="Choose Community Rules DB",
-            _dir=str(AppInfo().app_storage_folder),
-            _filter="JSON (*.json)",
-        )
-        logger.info(f"Selected path: {input_path}")
-        if input_path and os.path.exists(input_path):
-            self.settings.external_community_rules_file_path = input_path
-            self.settings.save()
-        else:
-            logger.debug("USER ACTION: cancelled selection!")
-            return
-
-    def _do_configure_steam_database_repo(self) -> None:
-        """
-        Opens a QDialogInput that allows user to edit their Steam DB repo
-        This URL is used for Steam DB repo related actions.
-        """
-        args, ok = QInputDialog.getText(
-            None,
-            self.tr("Edit Steam DB repo"),
-            self.tr("Enter URL (https://github.com/AccountName/RepositoryName):"),
-            text=self.settings.external_steam_metadata_repo,
-        )
-        if ok:
-            self.settings.external_steam_metadata_repo = args
-            self.settings.save()
-
-    def _do_configure_community_rules_db_repo(self) -> None:
-        """
-        Opens a QDialogInput that allows user to edit their Community Rules
-        DB repo. This URL is used for Steam DB repo related actions.
-        """
-        args, ok = QInputDialog.getText(
-            None,
-            self.tr("Edit Community Rules DB repo"),
-            self.tr("Enter URL (https://github.com/AccountName/RepositoryName):"),
-            text=self.settings.external_community_rules_repo,
-        )
-        if ok:
-            self.settings.external_community_rules_repo = args
-            self.settings.save()
-
     def _do_blacklist_action_steamdb(self, instruction: list[Any]) -> None:
         logger.info(f"Updating SteamDB blacklist status for item: {instruction}")
         # Retrieve instruction passed from signal
@@ -3128,22 +2725,6 @@ class MainContent(QObject):
             logger.warning(
                 "Could not update SteamDB blacklist: no Steam database loaded"
             )
-
-    def _do_edit_steam_webapi_key(self) -> None:
-        """
-        Opens a QDialogInput that allows the user to edit their Steam API-key
-        that are configured to be passed to the "Dynamic Query" feature for
-        the Steam Workshop metadata needed for sorting
-        """
-        args, ok = QInputDialog.getText(
-            None,
-            self.tr("Edit Steam WebAPI key"),
-            self.tr("Enter your personal 32 character Steam WebAPI key here:"),
-            text=self.settings.steam_apikey,
-        )
-        if ok:
-            self.settings.steam_apikey = args
-            self.settings.save()
 
     def _do_update_rules_database(self, instruction: list[Any]) -> None:
         rules_source = instruction[0]
@@ -3202,43 +2783,9 @@ class MainContent(QObject):
         else:
             logger.debug("USER ACTION: declined to continue rules database update.")
 
-    def _do_set_database_expiry(self) -> None:
-        """
-        Opens a QDialogInput that allows the user to edit their preferred
-        WebAPI Query Expiry (in seconds)
-        """
-        args, ok = QInputDialog.getText(
-            None,
-            self.tr("Edit SteamDB expiry:"),
-            self.tr(
-                "Enter your preferred expiry duration in seconds (default 1 week/604800 sec):"
-            ),
-            text=str(self.settings.database_expiry),
-        )
-        if ok:
-            try:
-                self.settings.database_expiry = int(args)
-                self.settings.save()
-            except ValueError:
-                dialogue.show_warning(
-                    self.tr(
-                        "Tried configuring Dynamic Query with a value that is not an integer."
-                    ),
-                    self.tr(
-                        "Please reconfigure the expiry value with an integer in terms of the seconds from epoch you would like your query to expire."
-                    ),
-                )
-
     @Slot()
     def _on_settings_have_changed(self) -> None:
-        instance = self.settings.instances.get(self.settings.current_instance)
-        if not instance:
-            logger.warning(
-                f"Tried to access instance {self.settings.current_instance} that does not exist!"
-            )
-            return
-
-        steamcmd_prefix = instance.steamcmd_install_path
+        steamcmd_prefix = self.settings.game.steamcmd_install_path
 
         if steamcmd_prefix:
             self.steamcmd_wrapper.initialize_prefix(
@@ -3274,69 +2821,47 @@ class MainContent(QObject):
 
     @Slot()
     def _do_run_game(self) -> None:
-        """
-        Prepare and launch the RimWorld game process.
-
-        This method handles the complete game launch workflow:
-        1. Validates essential paths are configured
-        2. Creates backup of settings and mod list
-        3. Prompts user about unsaved mod list changes
-        4. Optionally runs todds texture optimization
-        5. Manages steam_appid.txt for Steam integration
-        6. Launches game via Steam protocol (with overlay) or direct executable
-
-        The launch method depends on user configuration:
-        - If "launch_via_steam_protocol" is enabled: uses steam://rungameid/294100 URI
-          (requires Steam Client Integration enabled, ignores custom run arguments)
-        - Otherwise: launches executable directly with custom run arguments
-
-        Note: Steam_appid.txt is created/removed based on steam_client_integration setting
-        regardless of launch method, for compatibility.
-        """
         if not self.check_if_essential_paths_are_set(prompt=True):
             return
 
         create_backup_in_thread(self.settings)
 
-        # Check for unsaved mod list changes and prompt user
         current_mod_uuids = [
             u for u in self.mods_panel.active_mods_list.paths if not is_divider_uuid(u)
         ]
         if current_mod_uuids != self.active_mods_uuids_last_save:
+            save_and_run = self.tr("Save and Run")
             answer = dialogue.show_dialogue_conditional(
                 title=self.tr("Unsaved Changes"),
                 text=self.tr("You have unsaved changes. What would you like to do?"),
-                button_text_override=[self.tr("Save and Run"), self.tr("Run Anyway")],
+                button_text_override=[save_and_run, self.tr("Run Anyway")],
             )
-            if answer == self.tr("Save and Run"):
-                logger.info(
-                    "User chose to save before proceeding with running the game."
-                )
+            if answer == save_and_run:
                 if self._do_save(for_launch=True) is False:
                     return
-            elif answer == self.tr("Run Anyway"):
-                logger.info(
-                    "User chose to ignore unsaved changes and proceed with running the game anyway."
-                )
-            else:
-                logger.info("User chose to cancel.")
+            elif answer != self.tr("Run Anyway"):
                 return
 
-        instance = self.settings.instances[self.settings.current_instance]
-        game_install_path = Path(instance.game_folder)
-        run_args = instance.run_args
-        steam_client_integration = instance.steam_client_integration
-        launch_via_steam_protocol = instance.launch_via_steam_protocol
-        if not launch_via_steam_protocol and not self._confirm_direct_launch(
+        game = self.settings.game
+        game_install_path = Path(game.game_folder)
+        if game.launch_via_steam_protocol and not game.steam_client_integration:
+            dialogue.show_warning(
+                title=self.tr("Steam Client Integration is disabled"),
+                text=self.tr(
+                    "Steam protocol launch requires Steam Client Integration to be enabled."
+                ),
+                information=self.tr(
+                    "Please enable Steam Client Integration in Settings → Steam to use this feature."
+                ),
+            )
+            return
+        if not game.launch_via_steam_protocol and not self._confirm_direct_launch(
             game_install_path
         ):
             return
 
-        # Run todds before launch if auto-run is enabled
         if self.settings.auto_run_todds_before_launch:
             success, exit_code = self._do_optimize_textures(block_until_complete=True)
-
-            # Show error message if todds failed, but continue to launch game
             if not success:
                 dialogue.show_warning(
                     title=self.tr("todds Optimization Failed"),
@@ -3349,52 +2874,23 @@ class MainContent(QObject):
                     ),
                 )
 
-        # Manage steam_appid.txt file for Steam integration
-        # If Steam integration is enabled, Steam requires this file with the app ID in the game folder
-        # The Steam App ID is "294100" for RimWorld.
+        # Steam integration needs steam_appid.txt next to the app bundle
         steam_appid_path = (
-            # On macOS, steam_appid.txt should be outside the app bundle
             game_install_path.parent / "steam_appid.txt"
             if sys.platform == "darwin"
-            # On Windows and Linux, place it directly in the game folder
             else game_install_path / "steam_appid.txt"
         )
-        if steam_client_integration and not steam_appid_path.exists():
-            with open(steam_appid_path, "w", encoding="utf-8") as f:
-                f.write("294100")
-        elif not steam_client_integration and steam_appid_path.exists():
+        if game.steam_client_integration and not steam_appid_path.exists():
+            steam_appid_path.write_text("294100", encoding="utf-8")
+        elif not game.steam_client_integration and steam_appid_path.exists():
             steam_appid_path.unlink()
 
-        # Launch the game using the configured method
-        if launch_via_steam_protocol:
-            # Validate Steam Client Integration is enabled before using Steam protocol
-            if not steam_client_integration:
-                logger.warning(
-                    "Steam protocol launch requested but Steam Client Integration is disabled."
-                )
-                dialogue.show_warning(
-                    title=self.tr("Steam Client Integration is disabled"),
-                    text=self.tr(
-                        "Steam protocol launch requires Steam Client Integration to be enabled."
-                    ),
-                    information=self.tr(
-                        "Please enable Steam Client Integration in Settings → Steam to use this feature."
-                    ),
-                )
-                return
-
-            # Launch via Steam protocol URI
-            # This allows Steam to manage the game launch and enables the Steam overlay
-            # Custom run arguments are ignored when using this method
-            logger.info(
-                "Launching game via Steam protocol URI (steam://rungameid/294100)..."
-            )
+        if game.launch_via_steam_protocol:
             platform_specific_open("steam://rungameid/294100")
         else:
-            # Launch game executable directly
-            # This method ignores Steam overlay but respects custom run arguments
-            logger.info("Launching game process without Steamworks API...")
-            launch_game_process(game_install_path=game_install_path, run_args=run_args)
+            launch_game_process(
+                game_install_path=game_install_path, run_args=game.run_args
+            )
 
     @Slot()
     def _use_this_instead_clicked(self) -> None:

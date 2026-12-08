@@ -14,7 +14,6 @@ import requests
 from loguru import logger
 from PySide6.QtCore import QCoreApplication, QObject, Signal
 from PySide6.QtWidgets import QInputDialog
-from steam.webapi import WebAPI
 
 from app.models.metadata.metadata_structure import AboutXmlMod
 from app.utils import http
@@ -394,6 +393,8 @@ class DynamicQuery(QObject):
         # The API request failed, and we're still here, so initialize the API
         logger.debug("WebAPI is not active!")
         try:  # Try to initialize the API
+            from steam.webapi import WebAPI
+
             self.api = WebAPI(self.apikey, format="json", https=True)
         except Exception as e:
             self.api = None

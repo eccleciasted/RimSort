@@ -8,13 +8,16 @@ caching results in SQLAlchemy-backed SQLite to respect rate limits.
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
-from github import Github, GithubException
 from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.utils.github.models import GitHubReleaseCache
+
+if TYPE_CHECKING:
+    from github import Github
 
 
 @dataclass
@@ -162,6 +165,8 @@ class GitHubProvider:
 
     def _get_github_client(self) -> Github:
         """Create a PyGitHub client, optionally authenticated."""
+        from github import Github
+
         if self._token:
             return Github(self._token)
         return Github()
@@ -222,6 +227,8 @@ class GitHubProvider:
 
     def _fetch_releases_from_api(self, owner_repo: str) -> list[ReleaseInfo]:
         """Hit the GitHub Releases API and update the cache."""
+        from github import GithubException
+
         try:
             gh = self._get_github_client()
             repo = gh.get_repo(owner_repo)

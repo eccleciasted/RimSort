@@ -1,6 +1,4 @@
 import json
-import os
-import platform
 import re
 from enum import Enum
 from functools import partial
@@ -10,13 +8,6 @@ from typing import Any
 from loguru import logger
 from PySide6.QtCore import QPoint, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QCloseEvent, QPixmap
-from PySide6.QtWebChannel import QWebChannel
-from PySide6.QtWebEngineCore import (
-    QWebEnginePage,
-    QWebEngineProfile,
-    QWebEngineScript,
-)
-from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -29,6 +20,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSizePolicy,
+    QStyle,
     QTextEdit,
     QToolBar,
     QVBoxLayout,
@@ -49,15 +41,12 @@ from app.utils.steam.webapi.wrapper import (
 from app.utils.window_launch_state import apply_window_launch_state
 from app.views.dialogue import show_dialogue_conditional, show_warning
 
-from .js_bridge import JavaScriptBridge
+from .webkit_view import WebKitView
 
 URL_PREFIX_SHAREDFILES = "https://steamcommunity.com/sharedfiles/filedetails/?id="
 URL_PREFIX_WORKSHOP = "https://steamcommunity.com/workshop/filedetails/?id="
 SEARCHTEXT_STRING = "&searchtext="
-CHROME_USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-)
+SAFARI_USER_AGENT_SUFFIX = "Version/18.0 Safari/605.1.15"
 
 
 def parse_publishedfileid_from_url(
@@ -178,6 +167,41 @@ def build_web_channel_script(
     return script
 
 
+_COLLECTION_TILE_SCRIPT = """
+(() => {
+    const installed = new Set(@installed@);
+    for (const item of document.getElementsByClassName("collectionItem")) {
+        const controls = item.querySelector(".subscriptionControls");
+        if (!controls) continue;
+        const id = item.id.replace("sharedfile_", "");
+        const el = document.createElement(installed.has(id) ? "div" : "a");
+        el.style.cssText = "width:24px;height:24px;border-radius:4px;display:flex;" +
+            "align-items:center;justify-content:center;font-weight:bold;" +
+            "color:white;text-decoration:none;font-size:18px;";
+        if (installed.has(id)) {
+            el.textContent = "✓";
+            el.style.backgroundColor = "#4CAF50";
+        } else {
+            el.textContent = "→";
+            el.style.backgroundColor = "#2196F3";
+            el.href = "https://steamcommunity.com/sharedfiles/filedetails/?id=" + id;
+        }
+        controls.replaceChildren(el);
+    }
+})();
+"""
+
+# Steam's own install/subscribe controls; RimSort replaces them
+_HIDE_STEAM_CLUTTER_SCRIPT = """
+if (location.hostname.endsWith("steamcommunity.com")) {
+    const style = document.createElement("style");
+    style.textContent = `.header_installsteam_btn, .game_area_purchase_game,
+        .subscribeCollection, .general_btn.subscribe { display: none !important; }`;
+    (document.head || document.documentElement).appendChild(style);
+}
+"""
+
+
 class SteamBrowser(QWidget):
     """
     A generic panel used to browse Workshop content - downloader included
@@ -189,11 +213,9 @@ class SteamBrowser(QWidget):
     about_to_close = Signal()
 
     # Cleared in closeEvent when the window is closed.
-    web_view: QWebEngineView | None
-    web_profile: QWebEngineProfile | None
+    web_view: WebKitView | None
     metadata_controller: MetadataController | None
     settings: Settings | None
-    js_bridge: JavaScriptBridge | None
 
     def __init__(
         self,
@@ -208,30 +230,11 @@ class SteamBrowser(QWidget):
         self.metadata_controller = metadata_controller
         self.settings = settings
 
-        # This is used to fix issue described here on non-Windows platform:
-        # https://doc.qt.io/qt-6/qtwebengine-platform-notes.html#sandboxing-support
-        if platform.system() != "Windows":
-            logger.info("Setting QTWEBENGINE_DISABLE_SANDBOX for non-Windows platform")
-            os.environ["QTWEBENGINE_DISABLE_SANDBOX"] = "1"
-
         # Add Mods by Workshop ID Button (always create, not just non-Windows)
         self.add_mods_by_id_button = QPushButton(self.tr("Add Mods by Workshop ID"))
         self.add_mods_by_id_button.setObjectName("browserPanelAddModsByID")
         self.add_mods_by_id_button.clicked.connect(self._show_add_mods_by_id_dialog)
 
-        # VARIABLES
-        profile_dir = Path(AppInfo()._browser_profile_folder)
-        profile_dir.mkdir(parents=True, exist_ok=True)
-        self._web_profile_storage = str(profile_dir)
-
-        # Create persistent profile (persists cookies, localStorage, indexedDB, service workers)
-        self.web_profile = QWebEngineProfile("SteamBrowserProfile", self)
-        self.web_profile.setPersistentStoragePath(self._web_profile_storage)
-        self.web_profile.setPersistentCookiesPolicy(
-            QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies
-        )
-        self.web_profile.setHttpUserAgent(CHROME_USER_AGENT)
-        self._inject_steam_recovery_script()
         self.current_html = ""
         self.current_title = "RimSort - Steam Browser"
         self.current_url = startpage
@@ -306,34 +309,16 @@ class SteamBrowser(QWidget):
                 str(AppInfo().theme_data_folder / "default-icons" / "AppIcon_b.png")
             )
         )
-        # WebEngineView
-        self.web_view = QWebEngineView()
-
-        page = QWebEnginePage(self.web_profile, self.web_view)
-        self.web_view.setPage(page)
-
+        self.web_view = WebKitView(SAFARI_USER_AGENT_SUFFIX)
+        self._inject_steam_recovery_script()
+        self.web_view.add_user_script(_HIDE_STEAM_CLUTTER_SCRIPT)
         self.web_view.hide()
         self.web_view.loadStarted.connect(self._web_view_load_started)
         self.web_view.loadProgress.connect(self._web_view_load_progress)
         self.web_view.loadFinished.connect(self._web_view_load_finished)
-        self.web_view.urlChanged.connect(self._on_web_view_url_changed)
-        self.web_view.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
-
-        # QWebChannel setup
-        self.channel = QWebChannel(self)
-        self.js_bridge = JavaScriptBridge(self)
-        self.channel.registerObject("browserBridge", self.js_bridge)
-        self.web_view.page().setWebChannel(self.channel)
-
-        # qwebchannel.js injection
-        script = QWebEngineScript()
-        script.setSourceUrl(QUrl("qrc:///qtwebchannel/qwebchannel.js"))
-        script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
-        script.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
-        script.setRunsOnSubFrames(True)
-        self.web_view.page().profile().scripts().insert(script)
-
-        #  QWebEngineProfile.defaultProfile().setHttpAcceptLanguages
+        self.web_view.urlChanged.connect(self._sync_location_from_js)
+        self.web_view.messageReceived.connect(self._on_js_message)
+        self.web_view.historyChanged.connect(self._update_history_actions)
 
         # Location box
         self.location = QLineEdit()
@@ -348,15 +333,28 @@ class SteamBrowser(QWidget):
         self.add_to_list_button.triggered.connect(self._add_collection_or_mod_to_list)
         self.nav_bar = QToolBar()
         self.nav_bar.setObjectName("browserPanelnav_bar")
-        self.nav_bar.addAction(self.web_view.pageAction(QWebEnginePage.WebAction.Back))
-        self.nav_bar.addAction(
-            self.web_view.pageAction(QWebEnginePage.WebAction.Forward)
+        style = self.style()
+        self.back_action = self.nav_bar.addAction(
+            style.standardIcon(QStyle.StandardPixmap.SP_ArrowBack),
+            self.tr("Back"),
+            self.web_view.back,
         )
-        self.nav_bar.addAction(self.web_view.pageAction(QWebEnginePage.WebAction.Stop))
-        self.nav_bar.addAction(
-            self.web_view.pageAction(QWebEnginePage.WebAction.Reload)
+        self.forward_action = self.nav_bar.addAction(
+            style.standardIcon(QStyle.StandardPixmap.SP_ArrowForward),
+            self.tr("Forward"),
+            self.web_view.forward,
         )
-        # self.nav_bar.addSeparator()
+        self.nav_bar.addAction(
+            style.standardIcon(QStyle.StandardPixmap.SP_BrowserStop),
+            self.tr("Stop"),
+            self.web_view.stop,
+        )
+        self.nav_bar.addAction(
+            style.standardIcon(QStyle.StandardPixmap.SP_BrowserReload),
+            self.tr("Reload"),
+            self.web_view.reload,
+        )
+        self._update_history_actions()
         self.progress_bar = QProgressBar()
         self.progress_bar.setObjectName("browser")
         self.progress_bar.setRange(0, 100)
@@ -396,7 +394,7 @@ class SteamBrowser(QWidget):
 
     def _start_initial_load(self) -> None:
         assert self.web_view is not None
-        self.web_view.load(self.startpage)
+        self.web_view.load(self.startpage.toString())
 
     def _show_add_mods_by_id_dialog(self) -> None:
         dialog = QDialog(self)
@@ -446,7 +444,7 @@ class SteamBrowser(QWidget):
             if location_url.isValid() and location_url.scheme():
                 return location_url.toString()
         assert self.web_view is not None
-        web_view_url = self.web_view.url().toString()
+        web_view_url = self.web_view.url()
         if web_view_url and web_view_url != "about:blank":
             return web_view_url
         return self.current_url
@@ -460,8 +458,21 @@ class SteamBrowser(QWidget):
             text = f"https://{text}"
         return text
 
-    def _on_web_view_url_changed(self, url: QUrl) -> None:
-        self._sync_location_from_js(url.toString())
+    def _update_history_actions(self) -> None:
+        assert self.web_view is not None
+        self.back_action.setEnabled(self.web_view.can_go_back())
+        self.forward_action.setEnabled(self.web_view.can_go_forward())
+
+    def _on_js_message(self, message: dict[str, Any]) -> None:
+        cmd = message.get("cmd")
+        if cmd == "add":
+            self._add_mod_to_list(
+                publishedfileid=str(message["id"]), title=message.get("title")
+            )
+        elif cmd == "remove":
+            self._remove_mod_from_list(str(message["id"]))
+        elif cmd == "url":
+            self._sync_location_from_js(str(message["url"]))
 
     def _sync_location_from_js(self, url: str) -> None:
         """Update the address bar from the page URL without triggering a reload."""
@@ -503,7 +514,7 @@ class SteamBrowser(QWidget):
         self.current_url = url.toString()
         self.location.setText(self.current_url)
         logger.debug(f"Browsing to: {self.current_url}")
-        self.web_view.load(url)
+        self.web_view.load(self.current_url)
 
     def _add_collection_or_mod_to_list(self) -> None:
         page_url = self._get_effective_page_url()
@@ -695,8 +706,7 @@ class SteamBrowser(QWidget):
     def _open_mod_url(self, item: QListWidgetItem) -> None:
         publishedfileid = item.data(Qt.ItemDataRole.UserRole)
         if publishedfileid and self.web_view is not None:
-            url = f"{self.url_prefix_sharedfiles}{publishedfileid}"
-            self.web_view.load(QUrl(url))
+            self.web_view.load(f"{self.url_prefix_sharedfiles}{publishedfileid}")
 
     def _clear_downloader_list(self) -> None:
         mods_to_clear_badges_for = list(self.downloader_list_mods_tracking)
@@ -804,13 +814,8 @@ class SteamBrowser(QWidget):
         except OSError as exc:
             logger.error(f"Failed to read Steam recovery script: {exc}")
             return
-        script = QWebEngineScript()
-        script.setSourceCode(source_code)
-        script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
-        script.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
-        script.setRunsOnSubFrames(True)
-        assert self.web_profile is not None
-        self.web_profile.scripts().insert(script)
+        assert self.web_view is not None
+        self.web_view.add_user_script(source_code)
 
     def _web_view_load_started(self) -> None:
         # Progress bar start, placeholder start
@@ -903,48 +908,23 @@ class SteamBrowser(QWidget):
 
         # Cache information from page
         self.current_title = self.web_view.title()
-        self.web_view.page().toHtml(self.__set_current_html)
-        self.current_url = self.web_view.url().toString()
+        self.web_view.to_html(self.__set_current_html)
+        self.current_url = self.web_view.url()
 
         # Update UI elements
         self.setWindowTitle(self.current_title)
         self.location.setText(self.current_url)
 
         if self.url_prefix_steam in self.current_url:
-            # Remove "Install Steam" button
-            install_button_removal_script = """
-            var elements = document.getElementsByClassName("header_installsteam_btn header_installsteam_btn_green");
-            while (elements.length > 0) {
-                elements[0].parentNode.removeChild(elements[0]);
-            }
-            """
-            self.web_view.page().runJavaScript(
-                install_button_removal_script, 0, lambda result: None
-            )
-            # change target <a> — only inside workshop/collection tiles
-            change_target_a_script = """
-            var linkSelectors = [
-                '.workshopItem a',
-                '.collectionItem a',
-                'a[href*="filedetails/?id="]'
-            ];
-            for (var s = 0; s < linkSelectors.length; s++) {
-                var links = document.querySelectorAll(linkSelectors[s]);
-                for (var i = 0; i < links.length; i++) {
-                    links[i].target = "_self";
+            self.web_view.run_js(
+                """
+                for (const a of document.querySelectorAll(
+                    '.workshopItem a, .collectionItem a, a[href*="filedetails/?id="]'
+                )) {
+                    a.target = "_self";
                 }
-            }
-            """
-            self.web_view.page().runJavaScript(
-                change_target_a_script, 0, lambda result: None
+                """
             )
-            # Remove "Login" button
-            # login_button_removal_script = """
-            # var elements = document.getElementsByClassName("global_action_link");
-            # while (elements.length > 0) {
-            #     elements[0].parentNode.removeChild(elements[0]);
-            # }
-            # """
 
             installed_mods_list = self._get_installed_mods_list()
             added_mods_list = self._get_added_mods_list()
@@ -967,9 +947,7 @@ class SteamBrowser(QWidget):
                     script_path=Path(AppInfo().setup_web_channel_script_file),
                     inject_delay_ms=inject_delay_ms,
                 )
-                self.web_view.page().runJavaScript(
-                    setup_web_channel_script, 0, lambda result: None
-                )
+                self.web_view.run_js(setup_web_channel_script)
             except Exception as exc:
                 logger.error(f"Failed to inject workshop badge script: {exc}")
 
@@ -982,105 +960,12 @@ class SteamBrowser(QWidget):
                 )
                 if not publishedfileid:
                     return
-                # check if mod is installed
-                is_installed = self._is_mod_installed(publishedfileid)
-                # Remove area that shows "Subscribe to download" and "Subscribe"/"Unsubscribe" button for mods
-                mod_subscribe_area_removal_script = """
-                var elements = document.getElementsByClassName("game_area_purchase_game");
-                while (elements.length > 0) {
-                    elements[0].parentNode.removeChild(elements[0]);
-                }
-                """
-                self.web_view.page().runJavaScript(
-                    mod_subscribe_area_removal_script, 0, lambda result: None
+                self.web_view.run_js(
+                    _COLLECTION_TILE_SCRIPT.replace(
+                        "@installed@", json.dumps(installed_mods_list)
+                    )
                 )
-                # Remove area that shows "Subscribe to all" and "Unsubscribe to all" buttons for collections
-                mod_unsubscribe_button_removal_script = """
-                var elements = document.getElementsByClassName("subscribeCollection");
-                while (elements.length > 0) {
-                    elements[0].parentNode.removeChild(elements[0]);
-                }
-                """
-                self.web_view.page().runJavaScript(
-                    mod_unsubscribe_button_removal_script, 0, lambda result: None
-                )
-                # Remove "Subscribe" buttons from any mods shown in a collection
-                subscribe_buttons_removal_script = """
-                var elements = document.getElementsByClassName("general_btn subscribe");
-                while (elements.length > 0) {
-                    elements[0].parentNode.removeChild(elements[0]);
-                }
-                """
-                self.web_view.page().runJavaScript(
-                    subscribe_buttons_removal_script, 0, lambda result: None
-                )
-                # add buttons for collection items
-                add_collection_buttons_script = """
-                // find all collection items
-                var collectionItems = document.getElementsByClassName('collectionItem');
-                
-                for (var i = 0; i < collectionItems.length; i++) {
-                    var item = collectionItems[i];
-                    
-                    // get the mod id from the item
-                    var modId = item.id.replace('sharedfile_', '');
-                    
-                    // find the subscription controls div
-                    var subscriptionControls = item.querySelector('.subscriptionControls');
-                    if (!subscriptionControls) {
-                        continue;
-                    }
-                    
-                    // check if mod is installed
-                    var isInstalled = window.installedMods && window.installedMods.includes(modId);
-                    
-                    if (isInstalled) {
-                        // create installed indicator
-                        var installedIndicator = document.createElement('div');
-                        installedIndicator.innerHTML = '✓';
-                        installedIndicator.style.backgroundColor = '#4CAF50';
-                        installedIndicator.style.color = 'white';
-                        installedIndicator.style.width = '24px';
-                        installedIndicator.style.height = '24px';
-                        installedIndicator.style.borderRadius = '4px';
-                        installedIndicator.style.display = 'flex';
-                        installedIndicator.style.alignItems = 'center';
-                        installedIndicator.style.justifyContent = 'center';
-                        installedIndicator.style.fontWeight = 'bold';
-                        installedIndicator.style.fontSize = '16px';
-                        
-                        // Replace subscription controls with our indicator
-                        subscriptionControls.innerHTML = '';
-                        subscriptionControls.appendChild(installedIndicator);
-                    } else {
-                        // create link button
-                        var linkButton = document.createElement('a');
-                        linkButton.innerHTML = '→';
-                        linkButton.href = 'https://steamcommunity.com/sharedfiles/filedetails/?id=' + modId;
-                        linkButton.style.backgroundColor = '#2196F3';
-                        linkButton.style.color = 'white';
-                        linkButton.style.width = '24px';
-                        linkButton.style.height = '24px';
-                        linkButton.style.borderRadius = '4px';
-                        linkButton.style.display = 'flex';
-                        linkButton.style.alignItems = 'center';
-                        linkButton.style.justifyContent = 'center';
-                        linkButton.style.cursor = 'pointer';
-                        linkButton.style.fontWeight = 'bold';
-                        linkButton.style.fontSize = '20px';
-                        linkButton.style.textDecoration = 'none';
-                        
-                        // Replace subscription controls with our button
-                        subscriptionControls.innerHTML = '';
-                        subscriptionControls.appendChild(linkButton);
-                    }
-                }
-                """
-                self.web_view.page().runJavaScript(
-                    add_collection_buttons_script, 0, lambda result: None
-                )
-                # add installed indicator if mod is installed
-                if is_installed:
+                if self._is_mod_installed(publishedfileid):
                     add_installed_indicator_script = """
                     // Create a new div for the installed indicator
                     var installedDiv = document.createElement('div');
@@ -1098,9 +983,7 @@ class SteamBrowser(QWidget):
                         contentDiv.parentNode.insertBefore(installedDiv, contentDiv);
                     }
                     """
-                    self.web_view.page().runJavaScript(
-                        add_installed_indicator_script, 0, lambda result: None
-                    )
+                    self.web_view.run_js(add_installed_indicator_script)
 
             self._update_toolbar_add_to_list_button(self.current_url)
 
@@ -1153,10 +1036,10 @@ class SteamBrowser(QWidget):
             window.updateAllModBadges();
         }}
         """
-        self.web_view.page().runJavaScript(script, 0, lambda result: None)
+        self.web_view.run_js(script)
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        """Properly clean up web engine resources to prevent memory leaks and hanging processes"""
+        """Release the web view and its WebKit delegate."""
         logger.debug("Cleaning up SteamBrowser resources...")
         self.about_to_close.emit()
 
@@ -1170,45 +1053,14 @@ class SteamBrowser(QWidget):
         # Delete on close flag
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
 
-        # Stop any loading
         if self.web_view is not None:
-            self.web_view.stop()
-
-            # Disconnect all web view signals
-            try:
-                self.web_view.loadStarted.disconnect()
-                self.web_view.loadProgress.disconnect()
-                self.web_view.loadFinished.disconnect()
-                self.web_view.urlChanged.disconnect()
-            except Exception:  # noqa: S110
-                pass
-
-            # Clean up page
-            if self.web_view.page():
-                # Delete web channel
-                if self.js_bridge is not None and hasattr(self, "channel"):
-                    self.channel.deregisterObject(self.js_bridge)
-                    self.channel.deleteLater()
-
-                # Clear scripts
-                self.web_view.page().profile().scripts().clear()
-
-                # Delete page
-                self.web_view.page().deleteLater()
-
-            # Delete web view
+            self.web_view.dispose()
             self.web_view.deleteLater()
             self.web_view = None
-
-        # Clean up web profile
-        if self.web_profile is not None:
-            self.web_profile.deleteLater()
-            self.web_profile = None
 
         # Clear all references
         self.metadata_controller = None
         self.settings = None
-        self.js_bridge = None
         self.downloader_list_mods_tracking.clear()
         self.downloader_list_dupe_tracking.clear()
 

@@ -3,9 +3,9 @@ from pathlib import Path
 from typing import Any
 
 from loguru import logger
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, select, text, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, selectinload, sessionmaker
 
 from app.models.metadata.metadata_db import AuxMetadataEntry, Base
 from app.models.metadata.metadata_structure import ModType
@@ -170,6 +170,51 @@ class AuxMetadataController(MetadataDbController):
         )
 
     @staticmethod
+    def get_many_current(
+        session: Session, item_paths: list[str]
+    ) -> dict[str, AuxMetadataEntry]:
+        """Mark entries as not outdated and return them, tags loaded, in one pass.
+
+        :param session: The database session.
+        :param item_paths: The key paths.
+        :return: Entries keyed by path; paths without an entry are absent.
+        """
+        session.execute(
+            update(AuxMetadataEntry)
+            .where(AuxMetadataEntry.path.in_(item_paths))
+            .where(AuxMetadataEntry.outdated.is_(True))
+            .values(outdated=False)
+        )
+        session.commit()
+        entries = session.scalars(
+            select(AuxMetadataEntry)
+            .where(AuxMetadataEntry.path.in_(item_paths))
+            .options(selectinload(AuxMetadataEntry.tags))
+        )
+        return {entry.path: entry for entry in entries}
+
+    @staticmethod
+    def get_or_create_many(
+        session: Session, item_paths: list[str]
+    ) -> dict[str, AuxMetadataEntry]:
+        """Get entries for all paths, adding new entries for paths that lack one.
+
+        :param session: The database session.
+        :param item_paths: The key paths.
+        :return: Entries keyed by path.
+        """
+        entries = {
+            entry.path: entry
+            for entry in session.scalars(
+                select(AuxMetadataEntry).where(AuxMetadataEntry.path.in_(item_paths))
+            )
+        }
+        missing = [AuxMetadataEntry(path=p) for p in item_paths if p not in entries]
+        session.add_all(missing)
+        entries.update((entry.path, entry) for entry in missing)
+        return entries
+
+    @staticmethod
     def get_or_create(session: Session, item_path: Path | str) -> AuxMetadataEntry:
         """Get or create an aux metadata entry by the key path.
 
@@ -209,27 +254,6 @@ class AuxMetadataController(MetadataDbController):
                 raise
 
         return entry
-
-    @staticmethod
-    def get_value_equals(
-        session: Session, key: str, value: str
-    ) -> list[AuxMetadataEntry]:
-        """Get aux metadata entries where the key equals the value.
-
-        :param session: The database session.
-        :type session: Session
-        :param key: The key to search for.
-        :type key: str
-        :param value: The value to search for.
-        :type value: str
-        :return: A list of aux metadata entries.
-        :rtype: list[AuxMetadataEntry
-        """
-        return (
-            session.query(AuxMetadataEntry)
-            .filter(getattr(AuxMetadataEntry, key) == value)
-            .all()
-        )
 
     @staticmethod
     def query(session: Session, query: str) -> list[AuxMetadataEntry]:

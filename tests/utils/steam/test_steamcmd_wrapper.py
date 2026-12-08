@@ -76,3 +76,21 @@ def test_download_mods_sets_console_log_path(
     )
     assert (tmp_path / "home" / ".config").is_dir()
     assert (tmp_path / "home" / ".local" / "share").is_dir()
+
+
+def test_install_scenario_moves_only_scenarios(tmp_path: Path) -> None:
+    iface = SteamcmdInterface.__new__(SteamcmdInterface)
+    iface.steamcmd_content_path = str(tmp_path / "content")
+    items = tmp_path / "content" / "294100"
+    (items / "1").mkdir(parents=True)
+    (items / "1" / "Kids.rsc").write_text("<savedscenario/>")
+    (items / "2" / "About").mkdir(parents=True)
+    config = tmp_path / "RimWorld" / "Config"
+    config.mkdir(parents=True)
+
+    iface.install_scenario("1", config)
+    iface.install_scenario("2", config)
+
+    assert (tmp_path / "RimWorld" / "Scenarios" / "Kids.rsc").exists()
+    assert not (items / "1").exists()
+    assert (items / "2" / "About").exists()

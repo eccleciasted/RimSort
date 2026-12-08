@@ -4,8 +4,6 @@ from typing import Any
 # Instance constants
 DEFAULT_INSTANCE_NAME = "Default"
 INSTANCE_FOLDER_NAME = "instances"
-STEAMCMD_FOLDER_NAME = "steamcmd"
-STEAM_FOLDER_NAME = "steam"
 
 # Steam App ID for RimWorld
 RIMWORLD_STEAM_APP_ID = "294100"
@@ -23,19 +21,12 @@ DB_BUILDER_PRUNE_EXCEPTIONS = [
     "database",
     "rules",
 ]
-DB_BUILDER_PURGE_KEYS = ["external_time_created", "external_time_updated"]
 DB_BUILDER_RECURSE_EXCEPTIONS = [
     "incompatibleWith",
     "loadBefore",
     "loadAfter",
     "loadTop",
     "loadBottom",
-]
-MOD_RECURSE_EXCEPTIONS = [
-    "incompatiblewith",
-    "loadafter",
-    "loadbefore",
-    "moddependencies",
 ]
 DEFAULT_USER_RULES: dict[str, int | dict[str, Any]] = {"timestamp": 0, "rules": {}}
 RIMWORLD_DLC_METADATA = {

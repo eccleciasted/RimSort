@@ -658,13 +658,6 @@ class ModInfoPanel:
         self.notes.blockSignals(False)
         logger.debug(f"Finished setting notes for path: {mod_data['path']}")
 
-    def _add_label_value_to_layout(
-        self, layout: QHBoxLayout, label: QLabel, value: QLabel
-    ) -> None:
-        """Helper method to add label-value pairs to layouts with consistent ratios."""
-        layout.addWidget(label, NAME_LABEL_RATIO)
-        layout.addWidget(value, NAME_VALUE_RATIO)
-
     @staticmethod
     def tr(text: str) -> str:
         return QCoreApplication.translate("ModInfo", text)

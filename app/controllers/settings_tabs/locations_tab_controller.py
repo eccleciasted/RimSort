@@ -7,7 +7,6 @@ from PySide6.QtWidgets import QMessageBox
 from app.controllers.settings_tabs.base_tab_controller import BaseTabController
 from app.models.settings import Settings
 from app.services.game_layout_service import resolve_game_layout
-from app.utils.constants import DEFAULT_INSTANCE_NAME
 from app.utils.generic import platform_specific_open
 from app.utils.system_info import SystemInfo
 from app.views.dialogue import BinaryChoiceDialog, show_dialogue_file
@@ -76,8 +75,6 @@ class LocationsTabController(BaseTabController):
         validate_local_mods_location: Callable[[str], tuple[bool, str]],
         on_path_selected: Callable[[str], None],
         on_autodetect: Callable[[], None],
-        on_instance_folder_choose: Callable[[], None],
-        on_instance_folder_clear: Callable[[], None],
     ) -> None:
         super().__init__(settings, dialog)
         self._validate_game_location = validate_game_location
@@ -85,8 +82,6 @@ class LocationsTabController(BaseTabController):
         self._validate_local_mods_location = validate_local_mods_location
         self._path_selected_callback = on_path_selected
         self._on_autodetect_callback = on_autodetect
-        self._on_instance_folder_choose_callback = on_instance_folder_choose
-        self._on_instance_folder_clear_callback = on_instance_folder_clear
 
         self._groups: list[FolderPathGroup] = [
             FolderPathGroup(
@@ -113,14 +108,6 @@ class LocationsTabController(BaseTabController):
         for group in self._groups:
             group.connect_signals(self.dialog)
 
-        # Instance folder location
-        self.dialog.instance_folder_location_choose_button.clicked.connect(
-            self._on_instance_folder_choose_callback
-        )
-        self.dialog.instance_folder_location_clear_button.clicked.connect(
-            self._on_instance_folder_clear_callback
-        )
-
         # Clear and autodetect buttons
         self.dialog.locations_clear_button.clicked.connect(
             self._on_clear_all_button_clicked
@@ -130,7 +117,7 @@ class LocationsTabController(BaseTabController):
         )
 
     def update_view_from_model(self) -> None:
-        instance = self.settings.instances[self.settings.current_instance]
+        instance = self.settings.game
 
         self.dialog.steam_client_integration_checkbox.setChecked(
             instance.steam_client_integration
@@ -144,15 +131,8 @@ class LocationsTabController(BaseTabController):
         self._groups[2].update_view(self.dialog, str(instance.workshop_folder))
         self._groups[3].update_view(self.dialog, str(instance.local_folder))
 
-        is_default = self.settings.current_instance == DEFAULT_INSTANCE_NAME
-        self.dialog.instance_folder_location.setText(instance.instance_folder_override)
-        self.dialog.instance_folder_location.setCursorPosition(0)
-        self.dialog.instance_folder_location.setEnabled(is_default)
-        self.dialog.instance_folder_location_choose_button.setEnabled(is_default)
-        self.dialog.instance_folder_location_clear_button.setEnabled(is_default)
-
     def update_model_from_view(self) -> None:
-        instance = self.settings.instances[self.settings.current_instance]
+        instance = self.settings.game
         instance.game_folder = self.dialog.game_location.text()
         instance.config_folder = self.dialog.config_folder_location.text()
         instance.workshop_folder = self.dialog.steam_mods_folder_location.text()

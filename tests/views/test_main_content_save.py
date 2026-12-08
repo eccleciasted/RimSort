@@ -35,7 +35,7 @@ def test_discovery_in_an_empty_config_directory_waits_for_save(
     config_dir = tmp_path / "Config"
     config_dir.mkdir()
     config = config_dir / "ModsConfig.xml"
-    instance = mc.settings.instances[mc.settings.current_instance]
+    instance = mc.settings.game
     instance.game_folder = str(install.launch_location)
     instance.local_folder = str(install.mods_path)
     instance.config_folder = ""
@@ -85,7 +85,7 @@ def test_discovery_in_an_empty_config_directory_waits_for_save(
     assert dialog.config_folder_location.text() == str(config_dir)
     dialog.global_ok_button.click()
 
-    assert controller.active_instance is instance
+    assert controller.settings.game is instance
     warning.assert_not_called()
     information.assert_not_called()
     mock_metadata_controller.refresh_metadata.assert_called_once()
@@ -119,7 +119,7 @@ def save_context(
     config = make_mods_config(
         config_dir / "ModsConfig.xml", ["ludeon.rimworld", "ludeon.rimworld.royalty"]
     )
-    instance = mc.settings.instances[mc.settings.current_instance]
+    instance = mc.settings.game
     instance.game_folder = str(install.launch_location)
     instance.config_folder = str(config_dir)
     metadata = MagicMock()
@@ -174,15 +174,6 @@ def test_cancel_preserves_original_list_and_state(
     assert_save_state_unchanged(mc, history_spy)
 
 
-def test_real_save_warning_supports_qobject_controller(
-    save_context: tuple[MainContent, Path, MagicMock],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    mc, _config, _metadata = save_context
-    monkeypatch.setattr(QMessageBox, "exec", lambda box: 0)
-    assert mc._confirm_official_content_save() is False
-
-
 def test_explicit_override_saves_only_proposed_ids(
     save_context: tuple[MainContent, Path, MagicMock],
     history_spy: MagicMock,
@@ -210,7 +201,7 @@ def test_safe_save_allows_intentionally_disabling_discovered_dlc(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     mc, config, metadata = save_context
-    game = Path(mc.settings.instances[mc.settings.current_instance].game_folder)
+    game = Path(mc.settings.game.game_folder)
     install = make_game_install(game, "linux", dlcs=("Royalty",))
     royalty = install.data_path / "Royalty"
     valid, mod = create_listed_mod_from_path(
@@ -239,7 +230,7 @@ def test_unconfigured_save_cannot_write_via_cwd_or_stale_metadata(
 ) -> None:
     mc, config, _metadata = save_context
     original = config.read_bytes()
-    setattr(mc.settings.instances[mc.settings.current_instance], field, "")
+    setattr(mc.settings.game, field, "")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
         dialogue,

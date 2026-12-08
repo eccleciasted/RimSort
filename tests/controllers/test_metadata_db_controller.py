@@ -49,31 +49,6 @@ def test_get(temp_db: AuxMetadataController) -> None:
         assert entry.path == str(item_path)
 
 
-def test_get_value_equals(temp_db: AuxMetadataController) -> None:
-    item_path1 = Path("/test/path1")
-    item_path2 = Path("/test/path2")
-    item_path3 = Path("/test/path3")
-    with temp_db.Session() as session:
-        entry1 = temp_db.get_or_create(session, item_path1)
-        entry2 = temp_db.get_or_create(session, item_path2)
-        _ = temp_db.get_or_create(session, item_path3)
-
-        assert entry1 is not None
-        assert entry2 is not None
-        entry1.user_notes = "test_key"
-        entry1.color_hex = "test_value"
-        entry2.user_notes = "test_key"
-        entry2.color_hex = "test_value"
-
-        session.commit()
-
-    with temp_db.Session() as session:
-        entries = temp_db.get_value_equals(session, "color_hex", "test_value")
-        assert len(entries) == 2
-        assert Path(entries[0].path) in [item_path1, item_path2]
-        assert Path(entries[1].path) in [item_path1, item_path2]
-
-
 def test_tags(temp_db: AuxMetadataController) -> None:
     item_path = Path("/test/path")
     with temp_db.Session() as session:

@@ -169,15 +169,6 @@ class ModsConfig:
         self.activeMods = activeMods
         self.knownExpansions = knownExpansions
 
-    def clear_active_mods(self) -> None:
-        """Clear the active mods list."""
-        self.activeMods.clear()
-
-    def clear_all(self) -> None:
-        """Clear the active mods and known expansions lists."""
-        self.clear_active_mods()
-        self.knownExpansions.clear()
-
     @property
     def activeMods(self) -> list[CaseInsensitiveStr]:
         """Copy of the active mods list.
@@ -221,21 +212,6 @@ class ModsConfig:
             self._knownExpansions = [CaseInsensitiveStr(i) for i in value]
         else:
             raise TypeError(f"Expected list, got {type(value)}")
-
-    def check_active_duplicates(self) -> bool:
-        """Check for duplicates in the active mods list."""
-        return len(self.activeMods) != len(set(self.activeMods))
-
-    def check_expansions_duplicates(self) -> bool:
-        """Check for duplicates in the known expansions list."""
-        return len(self.knownExpansions) != len(set(self.knownExpansions))
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "version": self.version,
-            "activeMods": [str(i) for i in self.activeMods],
-            "knownExpansions": [str(i) for i in self.knownExpansions],
-        }
 
 
 @dataclass
@@ -400,26 +376,6 @@ class ListedMod(BaseMod):
     def c_sharp_mod(self) -> bool:
         """Return whether the mod is a C# mod based on the contents of the mod path. Looks for binaries in the Assemblies folder."""
         return subfolder_contains_candidate_path(self.mod_path, "Assemblies", "*.dll")
-
-    @functools.cached_property
-    def xml_patch_mod(self) -> bool:
-        """Return whether the mod is a C# mod based on the contents of the mod path. Looks for binaries in the Assemblies folder."""
-        return subfolder_contains_candidate_path(self.mod_path, "Patches", "*.xml")
-
-    @property
-    def preview_img_path(self) -> Path | None:
-        """Return the path to the preview image for the mod.
-
-        Returns:
-            Path | None: The path to the preview image for the mod, or None if the path does not exist.
-        """
-        if self.mod_path is None:
-            return None
-
-        candidate_path = self.mod_path.joinpath("About/Preview.png")
-        if candidate_path.exists():
-            return candidate_path
-        return None
 
 
 @dataclass

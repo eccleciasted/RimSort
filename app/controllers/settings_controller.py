@@ -7,7 +7,6 @@ from loguru import logger
 from PySide6.QtCore import QObject, Slot
 from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox, QWidget
 
-from app.controllers.instance_controller import InstanceController
 from app.controllers.language_controller import LanguageController
 from app.controllers.settings_tabs import (
     AdvancedTabController,
@@ -22,7 +21,7 @@ from app.controllers.settings_tabs import (
     SortingTabController,
 )
 from app.controllers.theme_controller import ThemeController
-from app.models.settings import Instance, Settings
+from app.models.settings import Settings
 from app.services.game_layout_service import (
     get_game_content_candidates,
     resolve_game_layout,
@@ -30,13 +29,11 @@ from app.services.game_layout_service import (
 from app.services.http_download_service import HttpDownloadService
 from app.services.mod_path_service import get_mod_paths, resolve_data_source
 from app.services.path_autodetect_service import PathAutodetectService
-from app.utils.constants import DEFAULT_INSTANCE_NAME
 from app.utils.event_bus import EventBus
 from app.utils.generic import validate_game_executable
 from app.utils.system_info import SystemInfo
 from app.views.dialogue import (
     BinaryChoiceDialog,
-    show_dialogue_file,
     show_settings_error,
     show_warning,
 )
@@ -104,8 +101,6 @@ class SettingsController(QObject):
                 validate_local_mods_location=self._validate_local_mods_location,
                 on_path_selected=self._on_locations_path_selected,
                 on_autodetect=self._on_locations_autodetect_button_clicked,
-                on_instance_folder_choose=self._on_instance_folder_location_choose_button_clicked,
-                on_instance_folder_clear=self._on_instance_folder_location_clear_button_clicked,
             ),
             "appearance": AppearanceTabController(self.settings, self.settings_dialog),
             "game_launch": GameLaunchTabController(self.settings, self.settings_dialog),
@@ -164,10 +159,10 @@ class SettingsController(QObject):
             show_settings_error()
 
     def get_mod_paths(self) -> list[str]:
-        return get_mod_paths(self.active_instance)
+        return get_mod_paths(self.settings.game)
 
     def resolve_data_source(self, path: str) -> str | None:
-        return resolve_data_source(self.active_instance, path)
+        return resolve_data_source(self.settings.game, path)
 
     def show_settings_dialog(self, tab_name: str = "") -> None:
         """
@@ -183,19 +178,6 @@ class SettingsController(QObject):
         self.settings_dialog.show()
         self._settings_inputs_at_open = self.settings_dialog.other_settings_values()
         self._show_steam_integration_warnings()
-
-    def set_instance(self, instance: Instance) -> None:
-        """
-        Set the instance with the provided instance.
-        """
-        self.settings.instances[instance.name] = instance
-
-    @property
-    def active_instance(self) -> Instance:
-        """
-        Get the active instance.
-        """
-        return self.settings.instances[self.settings.current_instance]
 
     def _show_steam_integration_warnings(self) -> None:
         for msg in self.settings._steam_integration_warnings:
@@ -281,9 +263,7 @@ class SettingsController(QObject):
         :param local_folder: Path to the local mods folder as a string.
         :return: (is_valid, error_message)
         """
-        game_folder = self.settings.instances[
-            self.settings.current_instance
-        ].game_folder
+        game_folder = self.settings.game.game_folder
         layout = resolve_game_layout(Path(game_folder)) if game_folder else None
         local_path = Path(local_folder)
         is_game_mods_folder = False
@@ -519,68 +499,6 @@ class SettingsController(QObject):
                 logger.warning(
                     f"Auto-detected {group.name} folder path does not exist: {group.folder}"
                 )
-
-    @Slot()
-    def _on_instance_folder_location_choose_button_clicked(self) -> None:
-        """Open folder dialog to select custom instance folder location."""
-        # Only allow changing instance folder location for Default instance
-        if self.settings.current_instance != DEFAULT_INSTANCE_NAME:
-            show_warning(
-                title="Cannot Modify Instance Folder",
-                text="Only the Default instance can have a custom folder location.",
-                information="Custom instance folder location is managed by the Default instance.",
-            )
-            return
-
-        instance_folder_location = show_dialogue_file(
-            mode="open_dir",
-            caption="Select Instance Folder Location",
-            _dir=str(self._last_file_dialog_path),
-        )
-        if not instance_folder_location:
-            return
-
-        # Validate the path before setting it
-
-        test_controller = InstanceController(
-            self.settings.instances[self.settings.current_instance]
-        )
-        test_controller.instance.instance_folder_override = instance_folder_location
-        is_valid, error_msg = test_controller.validate_instance_folder_override()
-
-        if not is_valid:
-            show_warning(
-                title="Invalid Instance Folder",
-                text="Cannot use selected folder as instance location.",
-                information=error_msg,
-            )
-            return
-
-        # Update the instance and UI
-        self.settings.instances[
-            self.settings.current_instance
-        ].instance_folder_override = instance_folder_location
-        self.settings_dialog.instance_folder_location.setText(instance_folder_location)
-        self._last_file_dialog_path = str(Path(instance_folder_location).parent)
-        self.settings.save()
-
-    @Slot()
-    def _on_instance_folder_location_clear_button_clicked(self) -> None:
-        """Clear custom instance folder and use default location."""
-        # Only allow changing instance folder location for Default instance
-        if self.settings.current_instance != DEFAULT_INSTANCE_NAME:
-            show_warning(
-                title="Cannot Modify Instance Folder",
-                text="Only the Default instance can have a custom folder location.",
-                information="Custom instance folder location is managed by the Default instance.",
-            )
-            return
-
-        self.settings.instances[
-            self.settings.current_instance
-        ].instance_folder_override = ""
-        self.settings_dialog.instance_folder_location.setText("")
-        self.settings.save()
 
     @Slot()
     def _do_reset_settings_file(self) -> None:

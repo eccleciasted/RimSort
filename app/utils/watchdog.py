@@ -18,7 +18,7 @@ from watchdog.observers.api import BaseObserver
 from watchdog.observers.polling import PollingObserver
 
 from app.controllers.metadata_controller import MetadataController
-from app.models.instance import Instance
+from app.models.game_setup import GameSetup
 from app.services.mod_path_service import get_mod_paths, resolve_data_source
 
 
@@ -28,7 +28,7 @@ class WatchdogHandler(FileSystemEventHandler, QObject):
     mod_deleted = Signal(str, str)
     mod_updated = Signal(str, str)
 
-    def __init__(self, instance: Instance) -> None:
+    def __init__(self, instance: GameSetup) -> None:
         """Initialize the WatchdogHandler.
 
         The WatchdogHandler is a subclass of :class:`watchdog.events.FileSystemEventHandler`
@@ -181,7 +181,14 @@ class WatchdogHandler(FileSystemEventHandler, QObject):
             # The bools that are signalled here correspond with whether it is Steam client or SteamCMD
             steamclient = event_scr_path == workshop_acf_resolved
             steamcmd = event_scr_path == steamcmd_appworkshop_acf_path
-            self.acf_changed.emit(steamclient, steamcmd)
+            # SteamCMD rewrites its acf after every downloaded item
+            key = str(event_scr_path)
+            if timer := self.cooldown_timers.get(key):
+                timer.cancel()
+            self.cooldown_timers[key] = Timer(
+                1.0, self.acf_changed.emit, (steamclient, steamcmd)
+            )
+            self.cooldown_timers[key].start()
             return True
         return False
 

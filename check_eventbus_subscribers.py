@@ -41,12 +41,6 @@ QT_ROOTS: frozenset[str] = frozenset(
 # must name the owner so a future reviewer can verify the reference still
 # exists -- if it is deleted, delete the entry too.
 ALLOWED: dict[str, str] = {
-    # Retained by AppController.instance_service. Guarded by
-    # tests/services/test_instance_service_lifetime.py, which fails if the
-    # reference is dropped again (see #2539).
-    "app/services/instance_service.py:InstanceService": (
-        "held as AppController.instance_service"
-    ),
     # Retained by SettingsController._tab_controllers registry
     "app/controllers/settings_tabs/sorting_tab_controller.py:SortingTabController": (
         "held in SettingsController._tab_controllers"

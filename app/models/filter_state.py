@@ -26,15 +26,6 @@ class FilterState:
         {"workshop", "local", "expansion", "steamcmd", "git_repo"}
     )
 
-    @classmethod
-    def default(cls) -> FilterState:
-        """
-        Create a FilterState with no active filters.
-
-        :return: FilterState with all sources enabled and no type/tag filters
-        """
-        return cls()
-
     def has_active_filters(self) -> bool:
         """
         Check if any filters are currently active.

@@ -22,7 +22,7 @@ class GameLaunchTabController(BaseTabController):
         self.dialog.run_args.textChanged.connect(self._on_run_args_text_changed)
 
     def update_view_from_model(self) -> None:
-        instance = self.settings.instances[self.settings.current_instance]
+        instance = self.settings.game
 
         self.dialog.launch_via_steam_protocol_checkbox.setChecked(
             instance.launch_via_steam_protocol
@@ -33,17 +33,13 @@ class GameLaunchTabController(BaseTabController):
         self.dialog.run_args.setCursorPosition(0)
 
     def update_model_from_view(self) -> None:
-        self.settings.instances[
-            self.settings.current_instance
-        ].launch_via_steam_protocol = (
+        self.settings.game.launch_via_steam_protocol = (
             self.dialog.launch_via_steam_protocol_checkbox.isChecked()
         )
 
-        self.settings.instances[
-            self.settings.current_instance
-        ].run_args = self.dialog.run_args.text()
+        self.settings.game.run_args = self.dialog.run_args.text()
 
     @Slot(str)
     def _on_run_args_text_changed(self, text: str = "") -> None:
-        self.settings.instances[self.settings.current_instance].run_args = text
+        self.settings.game.run_args = text
         self.settings.save()

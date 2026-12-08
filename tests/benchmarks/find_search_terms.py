@@ -82,8 +82,7 @@ def main() -> None:
     mock_view = MagicMock()
     settings = SettingsController(model=mock_model, view=mock_view)
     mock_model.load()
-    current_instance = settings.settings.current_instance
-    mods_path = settings.settings.instances[current_instance].local_folder
+    mods_path = settings.settings.game.local_folder
 
     if not mods_path:
         print("Error: No local mods folder configured in settings")

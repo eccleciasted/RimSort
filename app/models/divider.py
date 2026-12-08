@@ -27,13 +27,6 @@ class DividerData:
         """Alias for uuid, enabling uniform .path access on both mods and dividers."""
         return self.uuid
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "uuid": self.uuid,
-            "name": self.name,
-            "collapsed": self.collapsed,
-        }
-
     def __getitem__(self, key: str) -> Any:
         return getattr(self, key)
 

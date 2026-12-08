@@ -103,15 +103,6 @@ class TaskProgressWindow(QWidget):
         if self.message_label:
             self.message_label.setText(message)
 
-    def set_cancel_enabled(self, enabled: bool) -> None:
-        """
-        Enable or disable the cancel button.
-
-        Args:
-            enabled: Whether cancel button should be enabled
-        """
-        self.cancel_button.setEnabled(enabled)
-
     def complete(self, success: bool, message: str = "") -> None:
         """
         Mark operation as complete and emit finished signal.

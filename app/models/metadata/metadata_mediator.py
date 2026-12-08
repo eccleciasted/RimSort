@@ -83,15 +83,6 @@ class MetadataMediator:
         return self._mods_metadata
 
     @property
-    def game_modules_path(self) -> Path:
-        layout = (
-            resolve_game_layout(self.game_path) if self.game_path is not None else None
-        )
-        if layout is not None:
-            return layout.data_path
-        raise ValueError("Game content location could not be resolved")
-
-    @property
     def game_version(self) -> str:
         return self._game_version
 

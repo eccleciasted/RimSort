@@ -68,24 +68,6 @@ class SearchResult:
             return self.last_modified.strftime("%Y-%m-%d %H:%M:%S")
         return "Unknown"
 
-    def to_dict(self) -> dict[str, str | int | bool]:
-        """Convert the search result to a dictionary for serialization"""
-        return {
-            "file_path": str(self.file_path),
-            "mod_name": self.mod_name,
-            "file_name": self.file_name,
-            "directory": self.directory,
-            "extension": self.extension,
-            "match_line": self.match_line,
-            "match_context": self.match_context,
-            "file_size": self.file_size,
-            "formatted_size": self.formatted_size,
-            "file_type": self.file_type,
-            "match_count": self.match_count,
-            "last_modified": self.formatted_date,
-            "visible": self.visible,
-        }
-
     def _determine_file_type(self) -> str:
         """Determine the file type based on extension or MIME type."""
         mime_type, _ = guess_type(self.file_path)

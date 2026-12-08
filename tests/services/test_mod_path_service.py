@@ -3,8 +3,7 @@ from shutil import copytree, rmtree
 
 import pytest
 
-from app.controllers.instance_controller import InstanceController
-from app.models.instance import Instance
+from app.models.game_setup import GameSetup
 from app.models.metadata.metadata_factory import create_listed_mod_from_path
 from app.models.metadata.metadata_mediator import MetadataMediator
 from app.models.metadata.metadata_structure import AboutXmlMod, ModType
@@ -17,14 +16,13 @@ def test_all_data_consumers_use_the_same_content_root(
     tmp_path: Path, kind: str
 ) -> None:
     install = make_game_install(tmp_path / "RimWorld", kind)
-    instance = Instance(
+    instance = GameSetup(
         game_folder=str(install.launch_location),
         local_folder=str(install.mods_path),
         workshop_folder=str(tmp_path / "workshop"),
     )
     core = install.data_path / "Core"
     assert get_mod_paths(instance)[0] == str(install.data_path)
-    assert InstanceController.get_game_data_path(instance) == install.data_path
     assert resolve_data_source(instance, str(core)) == "expansion"
     assert resolve_data_source(instance, str(install.mods_path / "local")) == "local"
     assert (
@@ -58,7 +56,6 @@ def test_mediator_discovers_sibling_core_and_all_dlcs(tmp_path: Path) -> None:
     )
     mediator.refresh_metadata()
     assert mediator.game_version == "1.7.4976 rev1043"
-    assert mediator.game_modules_path == install.data_path
     assert mediator.mods_metadata[str(local)].mod_type == ModType.LOCAL
     assert mediator.mods_metadata[str(workshop_mod)].mod_type == ModType.STEAM_WORKSHOP
     assert {
@@ -92,7 +89,6 @@ def test_mediator_does_not_mix_valid_internal_and_sibling_roots(tmp_path: Path) 
     )
     mediator.refresh_metadata()
     assert mediator.game_version == "1.6.9999"
-    assert mediator.game_modules_path == internal.data_path
     assert set(mediator.mods_metadata) == {str(internal.data_path / "Core")}
 
 
@@ -112,7 +108,6 @@ def test_factory_does_not_classify_unvalidated_data_as_official(tmp_path: Path) 
 
 
 def test_unresolved_data_helpers_do_not_guess_paths(tmp_path: Path) -> None:
-    instance = Instance(game_folder=str(tmp_path / "Missing.app"))
-    assert InstanceController.get_game_data_path(instance) is None
+    instance = GameSetup(game_folder=str(tmp_path / "Missing.app"))
     assert not any(Path(p).name == "Data" for p in get_mod_paths(instance))
     assert resolve_data_source(instance, str(tmp_path / "Data" / "Core")) is None

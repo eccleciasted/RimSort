@@ -65,15 +65,15 @@ class TroubleshootingController:
 
     @property
     def game_location(self) -> str | None:
-        return self.settings.instances[self.settings.current_instance].game_folder
+        return self.settings.game.game_folder
 
     @property
     def config_location(self) -> str | None:
-        return self.settings.instances[self.settings.current_instance].config_folder
+        return self.settings.game.config_folder
 
     @property
     def steam_mods_location(self) -> str | None:
-        return self.settings.instances[self.settings.current_instance].workshop_folder
+        return self.settings.game.workshop_folder
 
     def _delete_files_in_directory(
         self, directory: Path, exclude: list[str] | None = None

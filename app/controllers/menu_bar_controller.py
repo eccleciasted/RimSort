@@ -2,7 +2,6 @@ from collections.abc import Callable
 from functools import partial
 
 from PySide6.QtCore import QObject, Slot
-from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit, QTextEdit
 
 from app.models.settings import Settings
@@ -30,19 +29,6 @@ class MenuBarController(QObject):
         if instance is None:
             raise RuntimeError("QApplication instance not found")
         self.menu_bar.quit_action.triggered.connect(instance.quit)
-
-        # Update menu (only if updater is not disabled)
-        if self.menu_bar.check_for_updates_action is not None:
-            self.menu_bar.check_for_updates_action.triggered.connect(
-                EventBus().do_check_for_application_update.emit
-            )
-        if self.menu_bar.check_for_updates_on_startup_action is not None:
-            self.menu_bar.check_for_updates_on_startup_action.toggled.connect(
-                self._on_menu_bar_check_for_updates_on_startup_triggered
-            )
-            self.menu_bar.check_for_updates_on_startup_action.setChecked(
-                self.settings.check_for_update_startup
-            )
 
         # Settings menu
         self.menu_bar.settings_action.triggered.connect(self._show_settings_dialog)
@@ -167,23 +153,6 @@ class MenuBarController(QObject):
             EventBus().do_auto_add_translations.emit
         )
 
-        # Instances menu
-        self.menu_bar.backup_instance_action.triggered.connect(
-            self._on_do_backup_current_instance
-        )
-        self.menu_bar.restore_instance_action.triggered.connect(
-            EventBus().do_restore_instance_from_archive.emit
-        )
-        self.menu_bar.clone_instance_action.triggered.connect(
-            self._on_do_clone_current_instance
-        )
-        self.menu_bar.create_instance_action.triggered.connect(
-            EventBus().do_create_new_instance.emit
-        )
-        self.menu_bar.delete_instance_action.triggered.connect(
-            EventBus().do_delete_current_instance.emit
-        )
-
         # Textures menu
         self.menu_bar.optimize_textures_action.triggered.connect(
             EventBus().do_optimize_textures
@@ -200,43 +169,6 @@ class MenuBarController(QObject):
         # External signals
         EventBus().refresh_started.connect(self._on_refresh_started)
         EventBus().refresh_finished.connect(self._on_refresh_finished)
-
-    def _on_do_backup_current_instance(self) -> None:
-        EventBus().do_backup_existing_instance.emit(self.settings.current_instance)
-
-    def _on_do_clone_current_instance(self) -> None:
-        EventBus().do_clone_existing_instance.emit(self.settings.current_instance)
-
-    def _on_instances_submenu_population(self, instance_names: list[str]) -> None:
-        self.menu_bar.instances_submenu.clear()
-        actions = [QAction(name, self) for name in instance_names]
-        for action in actions:
-            action.triggered.connect(
-                partial(
-                    self._on_set_current_instance,
-                    current_instance=action.text(),
-                    initialize=True,
-                )
-            )
-        self.menu_bar.instances_submenu.addActions(actions)
-
-    def _on_set_current_instance(
-        self, current_instance: str, initialize: bool = False
-    ) -> None:
-        self.menu_bar.instances_submenu.setTitle(
-            self.tr("Current: {current_instance}").format(
-                current_instance=current_instance
-            )
-        )
-        self.menu_bar.instances_submenu.setActiveAction(
-            next(
-                action
-                for action in self.menu_bar.instances_submenu.actions()
-                if action.text() == current_instance
-            )
-        )
-        if initialize:
-            EventBus().do_activate_current_instance.emit(current_instance)
 
     @Slot()
     def _on_steam_verify_game_files_triggered(self) -> None:
@@ -258,14 +190,6 @@ class MenuBarController(QObject):
 
     def _on_menu_bar_reset_all_mod_colors_triggered(self) -> None:
         EventBus().reset_mod_colors_signal.emit()
-
-    @Slot()
-    def _on_menu_bar_check_for_updates_on_startup_triggered(self) -> None:
-        if self.menu_bar.check_for_updates_on_startup_action is None:
-            return
-        is_checked = self.menu_bar.check_for_updates_on_startup_action.isChecked()
-        self.settings.check_for_update_startup = is_checked
-        self.settings.save()
 
     @Slot()
     def _on_menu_bar_cut_triggered(self) -> None:

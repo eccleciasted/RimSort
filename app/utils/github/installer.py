@@ -231,17 +231,3 @@ class GitHubInstaller:
         """
         if backup_path.exists():
             shutil.rmtree(str(backup_path))
-
-    @staticmethod
-    def check_stale_backup(mod_path: Path) -> Path | None:
-        """Check whether a stale backup exists for a mod.
-
-        A stale backup indicates a previous install/update was interrupted.
-
-        :param mod_path: Path to the mod directory.
-        :return: Path to the backup if it exists, otherwise ``None``.
-        """
-        backup_path = mod_path.parent / f"{mod_path.name}.rimsort_backup"
-        if backup_path.exists():
-            return backup_path
-        return None

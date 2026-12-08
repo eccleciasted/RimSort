@@ -3,21 +3,18 @@
 from __future__ import annotations
 
 import sys
-import uuid as uuid_module
 from collections.abc import Generator
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock, Mock
+from unittest.mock import MagicMock
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QObject
-from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication, QMainWindow
 
 from app.controllers.settings_controller import SettingsController
-from app.models.instance import Instance
+from app.models.game_setup import GameSetup
 from app.models.settings import Settings
-from app.views import dialogue
 
 # Ensure the steamworks module is mockable for the MainWindow import chain.
 # This must run at import time, before any test imports MainWindow.
@@ -59,15 +56,6 @@ def make_stub_main_window(metadata_controller: MagicMock | None = None) -> MainW
 
 
 @pytest.fixture
-def mock_dialogue(monkeypatch: pytest.MonkeyPatch) -> Mock:
-    """Patch dialogue.show_dialogue_conditional with a Mock returning None."""
-    mock_dialog = Mock()
-    mock_dialog.return_value = None
-    monkeypatch.setattr(dialogue, "show_dialogue_conditional", mock_dialog)
-    return mock_dialog
-
-
-@pytest.fixture
 def main_content(
     monkeypatch: pytest.MonkeyPatch,
     qapp: QApplication,
@@ -81,7 +69,7 @@ def main_content(
     # Ensure active_mods_dividers is set on the settings object
     QObject.__setattr__(mock_settings_controller.settings, "active_mods_dividers", [])
     # Set game_folder and run_args on the instance to match test expectations
-    instance = mock_settings_controller.settings.instances["Default"]
+    instance = mock_settings_controller.settings.game
     instance.game_folder = "/fake/path"
     instance.run_args = "--test"
     # Initialize MainContent with settings from the mock settings controller
@@ -124,68 +112,14 @@ def mock_settings_controller(
     """MagicMock(spec=SettingsController) with a real Settings model."""
     settings = Settings()
 
-    instance = Instance(
-        name="Default",
+    instance = GameSetup(
         game_folder=str(tmp_path / "game"),
         config_folder=str(tmp_path / "config"),
         local_folder=str(tmp_path / "local_mods"),
         workshop_folder=str(tmp_path / "workshop"),
     )
-    QObject.__setattr__(settings, "instances", {"Default": instance})
-    QObject.__setattr__(settings, "current_instance", "Default")
+    QObject.__setattr__(settings, "game", instance)
 
     controller = MagicMock(spec=SettingsController)
     controller.settings = settings
-    controller.active_instance = instance
     return controller
-
-
-def make_mod_data(
-    name: str = "Test Mod",
-    package_id: str = "test.author.testmod",
-    uuid: str | None = None,
-    data_source: str = "local",
-    authors: str = "Test Author",
-    path: str = "/fake/mods/TestMod",
-    publishedfileid: str = "",
-    version: str = "1.0",
-    supported_versions: list[str] | None = None,
-    dependencies: list[Any] | None = None,
-    load_after: list[Any] | None = None,
-    load_before: list[Any] | None = None,
-    incompatibilities: list[str] | None = None,
-    csharp: bool | None = None,
-    git_repo: bool = False,
-    steamcmd: bool = False,
-    invalid: bool = False,
-    url: str = "",
-    description: str = "A test mod.",
-    mod_color: QColor | None = None,
-) -> dict[str, Any]:
-    """Factory for mod metadata dicts (legacy format, used by context menu code)."""
-    if uuid is None:
-        uuid = str(uuid_module.uuid4())
-
-    return {
-        "uuid": uuid,
-        "name": name,
-        "packageid": package_id,
-        "authors": authors,
-        "path": path,
-        "data_source": data_source,
-        "publishedfileid": publishedfileid,
-        "version": version,
-        "supported_versions": supported_versions or ["1.5"],
-        "dependencies": dependencies or [],
-        "loadTheseBefore": load_before or [],
-        "loadTheseAfter": load_after or [],
-        "incompatibilities": incompatibilities or [],
-        "csharp": csharp,
-        "git_repo": git_repo,
-        "steamcmd": steamcmd,
-        "invalid": invalid,
-        "url": url,
-        "description": description,
-        "mod_color": mod_color,
-        "alternative": None,
-    }

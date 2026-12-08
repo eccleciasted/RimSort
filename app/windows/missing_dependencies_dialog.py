@@ -58,16 +58,6 @@ class MissingDependenciesDialog(QDialog):
 
         main_layout = QVBoxLayout(self)
 
-        description = QLabel(
-            self.tr(
-                "Showing dependencies of your active mods.\n"
-                "Select which missing dependencies to add to your active mods list."
-            )
-        )
-        description.setWordWrap(True)
-        description.setObjectName("missingDepsDescription")
-        main_layout.addWidget(description)
-
         self.show_satisfied_checkbox = QCheckBox(self.tr("Show satisfied dependencies"))
         self.show_satisfied_checkbox.setObjectName("showSatisfiedDepsCheckbox")
         self.show_satisfied_checkbox.setChecked(False)
@@ -168,56 +158,25 @@ class MissingDependenciesDialog(QDialog):
             self.scroll_layout.addWidget(label)
             return
 
-        # --- Compute summary stats ---
-        total_satisfied = 0
-        total_local = 0
-        total_download = 0
-        total_missing_per_mod = 0  # number of mods that have at least one missing dep
-        mods_with_deps = 0
-
-        for mod_id, deps in deps_summary.items():
-            satisfied = deps.get("satisfied", set())
-            local = deps.get("local", set())
-            download = deps.get("download", set())
-
-            total_satisfied += len(satisfied)
-            total_local += len(local)
-            total_download += len(download)
-
-            if satisfied or local or download:
-                mods_with_deps += 1
-
-            if local or download:
-                total_missing_per_mod += 1
-
-        total_deps = total_satisfied + total_local + total_download
-        total_missing = total_local + total_download
+        total_satisfied = sum(
+            len(d.get("satisfied", ())) for d in deps_summary.values()
+        )
+        total_missing = sum(
+            len(d.get("local", ())) + len(d.get("download", ()))
+            for d in deps_summary.values()
+        )
+        mods_missing = sum(
+            1 for d in deps_summary.values() if d.get("local") or d.get("download")
+        )
         has_missing = total_missing > 0
-
-        # --- Summary header ---
         if has_missing:
             summary_text = self.tr(
-                "<b>Summary:</b> {total_deps} total dependencies across {mods_with_deps} mods — "
-                "✅ {total_satisfied} fulfilled, "
-                "⚠️ {total_missing} missing ({total_local} local, {total_download} download) across {total_missing_per_mod} mod(s)"
+                "✅ {satisfied} fulfilled  ⚠️ {missing} missing across {mods} mod(s)"
             ).format(
-                total_deps=total_deps,
-                mods_with_deps=mods_with_deps,
-                total_satisfied=total_satisfied,
-                total_missing=total_missing,
-                total_local=total_local,
-                total_download=total_download,
-                total_missing_per_mod=total_missing_per_mod,
+                satisfied=total_satisfied, missing=total_missing, mods=mods_missing
             )
         else:
-            summary_text = self.tr(
-                "<b>Summary:</b> {total_deps} total dependencies across {mods_with_deps} mods — "
-                "✅ All {total_satisfied} dependencies fulfilled"
-            ).format(
-                total_deps=total_deps,
-                mods_with_deps=mods_with_deps,
-                total_satisfied=total_satisfied,
-            )
+            summary_text = self.tr("✅ All dependencies fulfilled")
 
         summary_label = QLabel(summary_text)
         summary_label.setWordWrap(True)
@@ -241,20 +200,13 @@ class MissingDependenciesDialog(QDialog):
             mod_name = self.metadata_controller.get_mod_name_from_package_id(mod_id)
 
             # --- Mod header with per-mod badge ---
-            mod_header_parts = [f"<b>{mod_name}</b>  ({mod_id})"]
-            if local or download:
-                dep_count = len(satisfied)
-                missing_count = len(local) + len(download)
-                mod_header_parts.append(
-                    f"<span style='color:#cc8800;'>  [{dep_count} fulfilled, {missing_count} missing]</span>"
-                )
-            else:
-                dep_count = len(satisfied)
-                mod_header_parts.append(
-                    f"<span style='color:green;'>  [{dep_count} fulfilled]</span>"
-                )
-
-            header_label = QLabel("".join(mod_header_parts))
+            missing_count = len(local) + len(download)
+            badge = (
+                f"<span style='color:#cc8800;'>  [{len(satisfied)} fulfilled, {missing_count} missing]</span>"
+                if missing_count
+                else f"<span style='color:green;'>  [{len(satisfied)} fulfilled]</span>"
+            )
+            header_label = QLabel(f"<b>{mod_name}</b>  ({mod_id}){badge}")
             header_label.setWordWrap(True)
             header_label.setTextFormat(Qt.TextFormat.RichText)
             header_label.setObjectName("modHeaderLabel")
@@ -328,29 +280,10 @@ class MissingDependenciesDialog(QDialog):
                     row_layout.addWidget(download_btn)
                     self.scroll_layout.addWidget(row)
 
-                    if not has_workshop_id:
-                        hint = QLabel(
-                            self.tr(
-                                "Workshop ID not found — open Workshop to find manually"
-                            )
-                        )
-                        hint.setObjectName("missingWorkshopHint")
-                        hint.setWordWrap(True)
-                        self.scroll_layout.addWidget(hint)
-
             # Add a separator between mods
             self.scroll_layout.addSpacing(10)
 
         if not has_missing:
-            no_missing_label = QLabel(
-                self.tr(
-                    "\nAll dependencies are satisfied. No missing dependencies found."
-                )
-            )
-            no_missing_label.setObjectName("noMissingDepsLabel")
-            no_missing_label.setWordWrap(True)
-            self.scroll_layout.addWidget(no_missing_label)
-            # Hide the add/sort buttons since there's nothing to add
             self._set_action_buttons_visible(False)
 
         self.scroll_layout.addStretch()

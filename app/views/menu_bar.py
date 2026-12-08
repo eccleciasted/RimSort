@@ -1,4 +1,3 @@
-import os
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -68,26 +67,18 @@ class MenuBar(QObject):
         self.update_git_mods_action: QAction
         self.github_mods_action: QAction
         self.steam_verify_game_files_action: QAction
-        self.backup_instance_action: QAction
-        self.restore_instance_action: QAction
-        self.clone_instance_action: QAction
-        self.create_instance_action: QAction
-        self.delete_instance_action: QAction
         self.optimize_textures_action: QAction
         self.delete_dds_textures_action: QAction
         self.wiki_action: QAction
         self.github_action: QAction
         self.show_translation_status_action: QAction
         self.auto_add_translations_action: QAction
-        self.check_for_updates_action: QAction | None = None
-        self.check_for_updates_on_startup_action: QAction | None = None
 
         self.import_submenu: QMenu
         self.export_submenu: QMenu
         self.upload_submenu: QMenu
         self.default_open_logs_submenu: QMenu
         self.shortcuts_submenu: QMenu
-        self.instances_submenu: QMenu
 
         self._create_menu_bar()
 
@@ -235,9 +226,7 @@ class MenuBar(QObject):
             return action
 
         def rimworld_log_path(suffix: str) -> Path | None:
-            config_str = self.settings.instances[
-                self.settings.current_instance
-            ].config_folder
+            config_str = self.settings.game.config_folder
             if config_str:
                 player_log_dir = Path(config_str).parent
                 if self.metadata_controller.is_waylith:
@@ -341,35 +330,6 @@ class MenuBar(QObject):
         )
         return download_menu
 
-    def _create_instances_menu(self) -> QMenu:
-        """
-        Create the "Instances" menu and add its actions and submenus.
-
-        Returns:
-            QMenu: The created "Instances" menu.
-        """
-        instances_menu = self.menu_bar.addMenu(self.tr("Instances"))
-        self.instances_submenu = QMenu(self.tr('Current: "Default"'))
-        instances_menu.addMenu(self.instances_submenu)
-        instances_menu.addSeparator()
-        self.backup_instance_action = self._add_action(
-            instances_menu, self.tr("Backup Instance…")
-        )
-        self.restore_instance_action = self._add_action(
-            instances_menu, self.tr("Restore Instance…")
-        )
-        instances_menu.addSeparator()
-        self.clone_instance_action = self._add_action(
-            instances_menu, self.tr("Clone Instance…")
-        )
-        self.create_instance_action = self._add_action(
-            instances_menu, self.tr("Create Instance…")
-        )
-        self.delete_instance_action = self._add_action(
-            instances_menu, self.tr("Delete Instance…")
-        )
-        return instances_menu
-
     def _create_texture_menu(self) -> QMenu:
         """
         Create the "Textures" menu and add its actions.
@@ -386,17 +346,6 @@ class MenuBar(QObject):
             texture_menu, self.tr("Delete .dds Textures")
         )
         return texture_menu
-
-    def _create_update_menu(self) -> QMenu:
-        update_menu = self.menu_bar.addMenu(self.tr("Update"))
-        self.check_for_updates_action = self._add_action(
-            update_menu, self.tr("Check for Updates…")
-        )
-        self.check_for_updates_on_startup_action = self._add_action(
-            update_menu, self.tr("Check for Updates on Startup"), checkable=True
-        )
-        update_menu.addSeparator()
-        return update_menu
 
     def _create_help_menu(self) -> QMenu:
         """
@@ -430,8 +379,5 @@ class MenuBar(QObject):
         self._create_edit_menu()
         self._create_view_menu()
         self._create_download_menu()
-        self._create_instances_menu()
         self._create_texture_menu()
-        if not os.getenv("RIMSORT_DISABLE_UPDATER"):
-            self._create_update_menu()
         self._create_help_menu()

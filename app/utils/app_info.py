@@ -128,7 +128,6 @@ class AppInfo:
         self._user_rules_file = self.databases_folder / "userRules.json"
         self._ignore_mods_file: Path = self.databases_folder / "ignore.json"
         self._language_data_folder: Path = self._application_folder / "locales"
-        self._browser_profile_folder: Path = self._app_storage_folder / "browser"
         self._setup_web_channel_script_file: Path = (
             self._application_folder / "setup_web_channel_script.js"
         )
@@ -140,9 +139,6 @@ class AppInfo:
         self._backups_folder: Path = self._app_storage_folder / "backups"
         self._game_saves_backups_folder: Path = self._backups_folder / "saves"
         self._settings_backups_folder: Path = self._backups_folder / "settings"
-        self._application_backups_folder: Path = (
-            self._backups_folder / "rimsort_installation"
-        )
 
         # Make sure important directories exist
         self._app_storage_folder.mkdir(parents=True, exist_ok=True)
@@ -156,7 +152,6 @@ class AppInfo:
         self._backups_folder.mkdir(parents=True, exist_ok=True)
         self._game_saves_backups_folder.mkdir(parents=True, exist_ok=True)
         self._settings_backups_folder.mkdir(parents=True, exist_ok=True)
-        self._application_backups_folder.mkdir(parents=True, exist_ok=True)
 
         # Initialize user rules file if it does not exist
         if not self._user_rules_file.exists():
@@ -164,16 +159,6 @@ class AppInfo:
             atomic_json_dump(DEFAULT_USER_RULES, str(self._user_rules_file), indent=4)
 
         self._is_initialized: bool = True
-
-    @property
-    def app_name(self) -> str:
-        """
-        Get the name of the application.
-
-        Returns:
-            str: The name of the application.
-        """
-        return self._app_name
 
     @property
     def app_version(self) -> str:
@@ -194,16 +179,6 @@ class AppInfo:
     def dev_root(self) -> Path | None:
         """The dev data root directory, or None if not in dev mode."""
         return self._dev_root if self._is_dev_mode else None
-
-    @property
-    def app_copyright(self) -> str:
-        """
-        Get the copyright information for the application.
-
-        Returns:
-            str: The copyright information for the application.
-        """
-        return self._app_copyright
 
     @property
     def application_folder(self) -> Path:
@@ -341,15 +316,6 @@ class AppInfo:
         return self._setup_steam_recovery_script_file
 
     @property
-    def backups_folder(self) -> Path:
-        """
-        Get the path to the folder where various backups are stored.
-
-        This is the main backups folder, which contains subfolders for different types of backups (e.g., saves, settings, installation).
-        """
-        return self._backups_folder
-
-    @property
     def settings_backups_folder(self) -> Path:
         """
         Get the path to the folder where settings backups are stored.
@@ -362,30 +328,3 @@ class AppInfo:
         Get the path to the folder where game save backups are stored.
         """
         return self._game_saves_backups_folder
-
-    @property
-    def application_backups_folder(self) -> Path:
-        """
-        Get the path to the folder where application backups are stored.
-        """
-        return self._application_backups_folder
-
-    @property
-    def is_appimage(self) -> bool:
-        """
-        Check if the application is running from an AppImage.
-
-        The ``$APPIMAGE`` environment variable is set automatically by the
-        AppImage runtime and contains the absolute path to the ``.AppImage`` file.
-        """
-        return bool(os.environ.get("APPIMAGE"))
-
-    @property
-    def appimage_path(self) -> Path | None:
-        """
-        Get the path to the running AppImage file, or ``None`` if not an AppImage.
-        """
-        appimage = os.environ.get("APPIMAGE")
-        if appimage:
-            return Path(appimage)
-        return None

@@ -6,15 +6,9 @@ from app.utils.app_info import AppInfo
 from app.utils.constants import DEFAULT_INSTANCE_NAME, INSTANCE_FOLDER_NAME
 
 
-class Instance(msgspec.Struct):
-    """
-    Data model for a RimWorld game instance.
+class GameSetup(msgspec.Struct):
+    """Game locations and Steam options, shared by every instance."""
 
-    Pure data class with no side effects on attribute mutation.
-    Validation and signal emission handled by controllers and settings management.
-    """
-
-    name: str = DEFAULT_INSTANCE_NAME
     game_folder: str = ""
     config_folder: str = ""
     local_folder: str = ""
@@ -30,7 +24,4 @@ class Instance(msgspec.Struct):
     steam_client_integration: bool = False
     # Launch game via Steam protocol to enable Steam overlay
     launch_via_steam_protocol: bool = False
-    instance_folder_override: str = (
-        ""  # Custom instance folder path, empty = use default
-    )
     initial_setup: bool = True

@@ -13,7 +13,7 @@ from loguru import logger
 from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QMessageBox
 
-from app.models.settings import Instance, Settings
+from app.models.settings import Settings
 from app.utils import http, symlink
 from app.utils.event_bus import EventBus
 from app.utils.generic import apply_launch_prefix, handle_remove_read_only
@@ -417,6 +417,29 @@ class SteamcmdInterface:
             environment=runner._steamcmd_environment,
         )
 
+    def install_scenario(self, publishedfileid: str, config_folder: Path) -> None:
+        """Move a downloaded Workshop scenario into RimWorld's Scenarios folder.
+
+        RimWorld only loads scenarios from there, never from the mods folder.
+        Regular mods are left untouched.
+
+        :param publishedfileid: Workshop ID of the downloaded item.
+        :param config_folder: RimWorld's Config folder; Scenarios is its sibling.
+        """
+        item_path = Path(self.steamcmd_content_path) / "294100" / publishedfileid
+        # Collections download only a preview image, which SteamCMD then removes
+        if not item_path.is_dir():
+            return
+        files = list(item_path.iterdir())
+        if len(files) != 1 or files[0].suffix.lower() != ".rsc":
+            return
+        scenarios_path = config_folder.parent / "Scenarios"
+        scenarios_path.mkdir(exist_ok=True)
+        shutil.copy2(files[0], scenarios_path / files[0].name)
+        files[0].unlink()
+        item_path.rmdir()
+        logger.info(f"Installed scenario {files[0].name} to {scenarios_path}")
+
     def download_game_version(
         self,
         username: str,
@@ -621,7 +644,6 @@ class SteamcmdInterface:
         runner: RunnerPanel | None = None,
         ask_ignore: bool = False,
         settings: Settings | None = None,
-        active_instance: Instance | None = None,
     ) -> bool:
         """Asks if the user wants to setup SteamCMD. If the user chooses to ignore the dialogue, set the steamcmd ignore flag in the settings.
 
@@ -631,8 +653,6 @@ class SteamcmdInterface:
         :type ask_ignore: bool, optional
         :param settings: The settings model used to save steamcmd ignore flag, defaults to None
         :type settings: Settings | None, optional
-        :param active_instance: The active instance used to set steamcmd ignore flag, defaults to None
-        :type active_instance: Instance | None, optional
         :return: Whenever or not the user chose to ignore the dialogue
         :rtype: bool
         """
@@ -664,8 +684,8 @@ class SteamcmdInterface:
             runner.close()
 
         if ask_ignore and answer == dont_ask_text:
-            if settings is not None and active_instance is not None:
-                active_instance.steamcmd_ignore = True
+            if settings is not None:
+                settings.game.steamcmd_ignore = True
                 settings.save()
 
             return True

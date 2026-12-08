@@ -6,7 +6,6 @@
 # nuitka-project: --windows-console-mode=attach
 # nuitka-project: --noinclude-default-mode=error
 # nuitka-project: --nofollow-import-to=numpy
-# nuitka-project: --noinclude-data-files=*qtwebengine_devtools_resources.pak
 # nuitka-project: --include-package=steamworks
 # nuitka-project: --user-package-configuration-file={MAIN_DIRECTORY}/../rimsort.nuitka-package.config.yml
 # nuitka-project: --include-data-file={MAIN_DIRECTORY}/../steam_appid.txt=steam_appid.txt
@@ -58,34 +57,37 @@ elif SYSTEM == "Windows":
     # getLogger("").setLevel(WARNING)
 
 
+_showing_error = False
+
+
 def handle_exception(
     exc_type: type[BaseException],
     exc_value: BaseException,
     exc_traceback: TracebackType | None,
 ) -> None:
-    """
-    This function is called (through excepthook) when the main application
-    loop encounters an uncaught exception. When this happens, the error is
-    logged to the log file and a Fatal QMessageBox is shown.
-    """
-
-    # Ignore KeyboardInterrupt exceptions, for when running through the terminal
+    """Log uncaught exceptions from Qt slots and report them without quitting."""
+    global _showing_error
     if issubclass(exc_type, KeyboardInterrupt):
         sys.__excepthook__(exc_type, exc_value, exc_traceback)
-    else:  # Anything else, we want to log an error and notify the user
-        logger.opt(exception=(exc_type, exc_value, exc_traceback)).error(
-            "The main application loop has failed with an uncaught exception"
-        )
+        sys.exit()
+    logger.opt(exception=(exc_type, exc_value, exc_traceback)).error(
+        "Uncaught exception"
+    )
+    # A failing slot often fires again while the dialog is open
+    if _showing_error:
+        return
+    _showing_error = True
+    try:
         show_fatal_error(
-            title="RimSort crashed",
-            text="The RimSort application crashed! Sorry for the inconvenience!",
-            information="Please contact us on the Discord/Github to report the issue.",
+            title="RimSort",
+            text="Something went wrong.",
+            information="RimSort is still running. The log has the details.",
             details="".join(
                 traceback.format_exception(exc_type, exc_value, exc_traceback)
             ),
         )
-
-    sys.exit()
+    finally:
+        _showing_error = False
 
 
 # Uncaught exceptions during the application loop are handled
@@ -97,57 +99,21 @@ sys.excepthook = handle_exception
 if "--dev" in sys.argv:
     os.environ["RIMSORT_DEV"] = "1"
 
-# Process --disable-updater flag if present (before any other initialization)
-if "--disable-updater" in sys.argv:
-    os.environ["RIMSORT_DISABLE_UPDATER"] = "1"
-    # Remove all instances of the flag
-    while "--disable-updater" in sys.argv:
-        sys.argv.remove("--disable-updater")
-    # Note: logger not yet configured, so can't log here
-
 
 def main_thread() -> None:
     app_controller = None
     try:
         app_controller = AppController()
-        sys.exit(app_controller.run())
-    except Exception as e:
-        # Catch exceptions during initial application instantiation
-        # Uncaught exceptions during the application loop are caught with excepthook
-        stacktrace: str = ""
-        if isinstance(e, SystemExit):
-            logger.warning("Exiting application")
-        elif (
-            e.__class__.__name__ == "HTTPError" or e.__class__.__name__ == "SSLError"
-        ):  # requests.exceptions.HTTPError OR urllib3.exceptions.SSLError
-            stacktrace = traceback.format_exc()
-            # If an HTTPError from steam/urllib3 module(s) somehow is uncaught,
-            # try to remove the Steam API key from the stacktrace
-            pattern = "&key="
-            stacktrace = stacktrace[
-                : len(stacktrace)
-                - (len(stacktrace) - (stacktrace.find(pattern) + len(pattern)))
-            ]
-        else:
-            stacktrace = traceback.format_exc()
-        logger.error(
-            "The main application instantiation has failed with an uncaught exception:"
-        )
-        logger.error(stacktrace)
+        app_controller.run()
+    except Exception:
+        stacktrace = traceback.format_exc()
+        logger.error(f"RimSort failed to start:\n{stacktrace}")
         show_fatal_error(details=stacktrace)
     finally:
-        if app_controller is not None and "app_controller" in locals():
-            try:
-                logger.debug("Stopping watchdog...")
-                app_controller.shutdown_watchdog()
-            except Exception as e:
-                stacktrace = traceback.format_exc()
-                logger.warning(f"Exception: {e}")
-                logger.warning(
-                    f"watchdog received the following exception while exiting: {stacktrace}"
-                )
+        if app_controller is not None:
+            app_controller.shutdown_watchdog()
         logger.info("Exiting application!")
-        sys.exit()
+    sys.exit()
 
 
 if __name__ == "__main__":
